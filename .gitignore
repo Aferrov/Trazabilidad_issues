@@ -1,0 +1,15 @@
+# Archivos generados por el pipeline (se pueden borrar y regenerar)
+__pycache__/
+*.py[cod]
+data/*
+!data/.gitkeep
+out/*
+!out/.gitkeep
+
+# Secretos
+token.txt
+.env
+
+# Copias de seguridad locales
+*.bak
+*.bak_*

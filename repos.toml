@@ -1,0 +1,54 @@
+# Configuración de repositorios.
+# Para visualizar un repositorio nuevo basta con añadir un bloque [repos.<clave>]
+# al final de este archivo. Todo lo que no se redefine se toma de [defaults].
+
+[defaults]
+issue_user      = "GitHub Issues"   # usuario virtual que "aparece" en Gource al abrir/cerrar issues
+depth           = 4                 # profundidad máxima del directorio donde se inyecta el issue
+method          = "lsa"             # tfidf | lsa | hybrid
+alpha           = 0.50              # peso TF-IDF en el híbrido
+lsa_components  = 100               # dimensiones latentes (se ajusta al tamaño del corpus)
+tau             = 0.20              # umbral de similitud del nivel heurístico (calibrar)
+top_k           = 3                 # máximo de commits que propone la heurística por issue
+grace_days      = 3                 # holgura tras el cierre del issue (ventana temporal)
+touch_events    = false             # true = emite un evento M en cada commit enlazado
+max_issues      = 0                 # 0 = sin límite (cuenta solo issues, no PRs)
+seconds_per_day = 0.5               # velocidad de la animación en Gource
+resolution      = "1280x720"
+caption_duration = 4                # segundos que permanece cada subtítulo (< mitad de un mes simulado)
+bug_labels      = ["bug", "defect", "crash", "regression"]
+feature_labels  = ["enhancement", "feature", "improvement"]
+
+# --- Repositorios de ejemplo (los datos se regeneran con fetch/gitlog) ---
+
+[repos.jetuml]
+full_name = "prmr/JetUML"
+
+[repos.freecodecamp]
+full_name  = "freeCodeCamp/freeCodeCamp"
+since      = "2024-01-01"           # repositorio masivo: conviene trabajar por ventana de tiempo
+#until      = "2024-06-30"
+max_issues = 5000
+
+[repos.zxing]
+full_name = "zxing/zxing"
+since     = "2015-01-01"
+
+[repos.flask]
+full_name = "pallets/flask"
+since     = "2018-01-01"
+
+[repos.realm_java]
+full_name = "realm/realm-java"
+since     = "2019-01-01"
+
+# --- Plantilla para un repositorio nuevo ---
+# 1) Copia el bloque, cambia la clave y el full_name.
+# 2) Ejecuta: python run.py all <clave>
+#
+# [repos.mi_repo]
+# full_name  = "owner/repo"
+# since      = "2020-01-01"        # opcional
+# until      = "2024-12-31"        # opcional
+# max_issues = 0                   # 0 = sin límite
+# method     = "lsa"               # opcional: tfidf | lsa | hybrid
