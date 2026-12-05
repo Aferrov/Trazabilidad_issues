@@ -2815,7 +2815,7 @@ void Gource::drawTraceLegend() {
     // El color identifica la relacion; los archivos normales son neutros.
     const char* labels[] = {
         "Archivo normal", "Enlace explicito", "Enlace por PR",
-        "LSA", "Sin enlace"
+        "LSA", "Sin referencias"
     };
     const vec3 colors[] = {
         vec3(0.671f,0.706f,0.773f), // archivo: #ABB4C5
