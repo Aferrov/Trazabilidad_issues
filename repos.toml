@@ -18,6 +18,8 @@ resolution      = "1280x720"
 caption_duration = 4                # segundos que permanece cada subtítulo (< mitad de un mes simulado)
 bug_labels      = ["bug", "defect", "crash", "regression"]
 feature_labels  = ["enhancement", "feature", "improvement"]
+holdout_reference = "auto"          # auto | fuerte | explicito | referencias | pr | explicito+pr
+min_holdout_issues = 30             # en auto: mínimo para preferir fuerte o explicito
 
 # --- Repositorios de ejemplo (los datos se regeneran con fetch/gitlog) ---
 

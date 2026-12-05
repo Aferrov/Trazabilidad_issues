@@ -1,0 +1,13 @@
+services:
+  gourcetrace:
+    build:
+      context: ../..
+      dockerfile: gource/docker/Dockerfile
+    ports:
+      - "6080:6080"
+    environment:
+      REPOS: jetuml,realm_java
+      RESOLUTION: 1280x720
+      SESSION_TTL: 2700
+    volumes:
+      - ../out:/app/repos:ro

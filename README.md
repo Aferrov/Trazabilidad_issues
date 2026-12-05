@@ -74,6 +74,8 @@ lsa_components = 100    # k de SVD truncada
 tau = 0.20              # umbral; requiere calibración por método
 top_k = 3
 grace_days = 3
+holdout_reference = "auto"   # fuerte | explicito | referencias | pr | explicito+pr
+min_holdout_issues = 30      # en auto: mínimo para preferir fuerte o explicito
 ```
 
 Cualquier valor se puede sobrescribir en la línea de comandos:
@@ -117,14 +119,53 @@ volver a crear ejecutando el pipeline.
 
 ## Evaluación
 
-`python run.py eval flask` produce `out/flask/eval.json` con
-`comparison.tfidf`, `comparison.lsa` y `comparison.hybrid`. La comparación usa
-los enlaces explícitos fuertes como referencia, incluso si `links.csv` se generó
-con otro método. `TRR` sí se calcula sobre el `links.csv` del método ejecutado:
-para comparar cobertura, ejecuta `link` + `eval` por cada método y guarda los
-resultados antes de sobrescribirlos.
+`python run.py eval <repo>` produce `out/<repo>/eval.json` con:
 
-Además se genera `out/flask/explicit_links.csv` con una fila por par
+- `TRR`: cobertura por nivel acumulado (`explicit`, `explicit+pr`, `explicit+pr+heuristic`).
+- `holdout_reference`: conjunto de referencia elegido.
+- `holdout_sets`: resultados de los tres métodos para **cada** conjunto de referencia:
+  - `fuerte`: `event:closed` + `msg:closing` (máxima confianza).
+  - `explicito`: todos los enlaces explícitos, incluidos `event:referenced` y `msg:mention`.
+  - `referencias`: solo las referencias explícitas débiles.
+  - `pr`: enlaces derivados de Pull Requests.
+  - `explicito+pr`: unión de explícitos y PR (estándar "plateado" para repos grandes).
+- `comparison`: comparación `tfidf` / `lsa` / `hybrid` sobre el conjunto principal.
+- `holdout`: resultado del método configurado sobre el conjunto principal.
+
+El conjunto principal se elige con `holdout_reference`:
+
+```toml
+holdout_reference = "auto"   # auto | fuerte | explicito | referencias | pr | explicito+pr
+min_holdout_issues = 30      # en auto: mínimo para preferir fuerte o explicito
+```
+
+Con `auto` se usa el conjunto más limpio que tenga al menos `min_holdout_issues`
+issues; si ninguno llega, se usa `explicito+pr`. Esto evita que el holdout quede
+vacío en repos donde GitHub ya no rellena `event:closed` con `commit_id`.
+
+Para forzar el estándar estricto en una ejecución concreta:
+
+```bash
+python run.py eval flask --set holdout_reference='"fuerte"'
+```
+
+Además de Hit@K, MRR y Recall@K, se reportan MAP, nDCG@K y la cobertura del
+holdout (`n_issues`, `n_truth_links`). Cada conjunto se evalúa con la misma
+ventana temporal y el mismo corpus, por lo que las diferencias son comparables.
+
+Para resumir todos los repositorios:
+
+```bash
+python tools/eval_summary.py
+```
+
+Genera `out/eval_summary.json`, `out/eval_summary.csv` y `out/eval_summary.md`.
+
+`TRR` se calcula sobre el `links.csv` del método ejecutado: para comparar
+cobertura, ejecuta `link` + `eval` por cada método y guarda los resultados antes
+de sobrescribirlos.
+
+Además se genera `out/<repo>/explicit_links.csv` con una fila por par
 issue–commit explícito. Incluye título, estado, fechas, SHA, asunto del commit,
 motivo y un indicador `strong_reference` que distingue `event:closed` y
 `msg:closing` de simples menciones. La sección `explicit_details` de `eval.json`
@@ -142,8 +183,11 @@ para `links.csv`.
 - `tokens()` elimina referencias `#123` y palabras de cierre comunes, pero puede
   quedar otra información identificativa en mensajes y rutas. Revisa posible
   fuga de etiquetas.
-- El holdout solo cubre issues con enlaces explícitos fuertes y no es una verdad
-  exhaustiva; un enlace no etiquetado puede ser correcto.
+- El holdout solo cubre issues con algún enlace de referencia; no es una verdad
+  exhaustiva y un enlace no etiquetado puede ser correcto. Los conjuntos
+  `explicito`, `referencias` y `pr` son estándares "plateados": amplían la
+  cobertura, pero incluyen referencias que no necesariamente cierran el issue.
+  Reporta siempre el conjunto usado (`holdout_reference`).
 - La SVD se ajusta a los commits del corpus completo. Para predicción histórica
   estricta, ajusta el modelo solo con datos disponibles hasta el instante
   evaluado.

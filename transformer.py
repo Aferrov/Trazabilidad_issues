@@ -1,4 +1,5 @@
 import bisect
+import csv
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -87,7 +88,8 @@ def issues_log(cfg, issues, commits, links):
                 ts = by_sha[s]["ts"]
                 if ts >= t0 and (t1 is None or ts <= t1):
                     lines.append((ts, f"{ts}|{user}|M|{clean(path)}|{COLORS[kind]}"))
-        info[n] = {"t0": t0, "t1": t1, "n_commits": len(shas), "title": i["title"], "kind": kind}
+        info[n] = {"t0": t0, "t1": t1, "n_commits": len(shas), "title": i["title"],
+                   "kind": kind, "path": path}
     return lines, info
 
 
@@ -164,6 +166,15 @@ def transform(cfg, issues, commits, links):
     for name, lines in (("combined_metodos.log", m_lines),
                         ("combined_metodos_paleta.log", p_lines)):
         (out / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # Indice derivado y de solo lectura para la busqueda por ID en GourceTrace.
+    # No modifica los logs ni los CSV existentes.
+    with open(out / "issue_titles.csv", "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["issue", "title", "created_ts", "path", "kind"])
+        for number, data in sorted(info.items()):
+            writer.writerow([number, data["title"], data["t0"], data["path"], data["kind"]])
+
     print(f"[transform] commits.log={len(c_lines)} issues.log={len(i_lines)} "
           f"captions.log={len(cap_lines)}")
     print(f"[transform] combined_metodos.log={len(m_lines)} "
