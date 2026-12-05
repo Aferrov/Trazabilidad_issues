@@ -2710,6 +2710,12 @@ static int gtrIssueTypeFromPath(const std::string& path) {
 static void gtrDrawIssueSymbol(int shape, float cx, float cy, float radius,
                                const vec3& color, float alpha,
                                bool filled, float z, bool outline=false) {
+        // Uniformizar la superficie visual de las figuras.
+    if(shape == 1) {
+        radius *= 0.8862f; // Cuadrado
+    } else if(shape == 2) {
+        radius *= 1.2533f; // Rombo
+    }
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT);
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_DEPTH_TEST);
@@ -2954,9 +2960,20 @@ void Gource::drawActiveIssuesGantt() {
             selected=(pp==selPath);
         }
         font.setColour(selected?vec4(0.957f,0.855f,0.533f,1.0f):vec4(col,1.0f));
-        // Forma de la fila = tipo de issue, color = metodo de enlace.
-        gtrDrawIssueSymbol(gtrIssueTypeFromPath(q.path),x+7.0f,yy+5.5f,5.2f,
-                           col,1.0f,true,0.0f);
+        // Simbolos del panel derecho con superficie equivalente.
+        const int shape = gtrIssueTypeFromPath(q.path);
+        const float symbolRadius = 6.0f;
+
+        gtrDrawIssueSymbol(
+            shape,
+            x + 7.0f,
+            yy + 5.5f,
+            symbolRadius,
+            col,
+            1.0f,
+            true,
+            0.0f
+        );
         font.print(x+20.0f,yy-2.0f,"%s",name.c_str());
     }
     font.setColour(vec4(0.75f,0.80f,0.87f,1.0f));
@@ -3030,16 +3047,24 @@ void Gource::drawGrowingIssues() {
 
         // Figura base: 1.7x el radio del archivo normal; seleccionada: 2x la figura base.
         const float normalFileRadius = gGourceFileDiameter * 1.05f * 0.5f;
-        const float baseIssueRadius = normalFileRadius * 1.7f;
-        const float symbolRadius = baseIssueRadius * (isSelected ? 2.0f : 1.0f);
+        const float baseIssueRadius = normalFileRadius * 1.3f;
+        const float symbolRadius = baseIssueRadius * (isSelected ? 1.5f : 1.0f);
         // Halo: conservar su crecimiento, pero asegurar que quede fuera de la figura.
         const float haloRadius = std::max(symbolRadius + 2.0f,
             gGourceFileDiameter * (0.65f + 0.9f * growth));
 
         // Representar el TIPO con el simbolo central; no modifica el RFile.
         const int shape=gtrIssueTypeFromPath(issue.path);
-        gtrDrawIssueSymbol(shape,pos.x,pos.y,symbolRadius,
-                           colour,0.98f,true,0.07f,true);
+        gtrDrawIssueSymbol(
+            shape,
+            pos.x,
+            pos.y,
+            symbolRadius,
+            colour,
+            1.0f,
+            true,
+            0.0f
+        );
         // Halo creciente con la MISMA forma que el issue.
         gtrDrawIssueSymbol(shape,pos.x,pos.y,haloRadius,
                            ring,isSelected ? 0.95f : 0.72f,false,0.06f);
