@@ -7,40 +7,76 @@ y genera una visualización animada con Gource.
 ## Requisitos
 
 - Python >= 3.11 y Git.
-- Para generar vídeo: [Gource](https://gource.io/) y FFmpeg.
+- **Windows:** el repositorio ya incluye el Gource parcheado y sus DLLs en
+  `Gource/src/release/`. No hace falta instalar Gource ni MSYS2.
+- **FFmpeg:** `requirements.txt` incluye `imageio-ffmpeg`, que trae un FFmpeg
+  portátil. Si ya tienes FFmpeg en el `PATH`, se usa ese.
 - Token de GitHub (solo para `fetch`). Se lee de `token.txt` o de la variable
   `GITHUB_TOKEN`.
+- En Linux/macOS el `gource.exe` no sirve: compila el Gource parcheado desde
+  `Gource/` o define `GOURCE_BIN` con tu build. El Gource estándar solo sirve
+  para `--log combined` y `--log metodos`.
 
-```bash
+## Instalación desde cero (Windows)
+
+```powershell
+git clone <url-del-repositorio>
+cd Trazabilidad_issues
+
+# Crea .venv, instala dependencias y comprueba Gource/FFmpeg/token
+.\setup.ps1
+
+.\.venv\Scripts\Activate.ps1
+```
+
+Si prefieres hacerlo a mano:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
+Después edita `token.txt` (o define `GITHUB_TOKEN`) y ejecuta el pipeline.
+
 ## Inicio rápido
 
-```bash
+```powershell
 # 1) Añade un bloque [repos.<clave>] en repos.toml
-# 2) Ejecuta todo el pipeline
-python run.py all flask
+# 2) Ejecuta todo el pipeline y abre la vista previa
+python run.py all jetuml --preview
 ```
 
 También puedes ejecutar cada etapa por separado:
 
-```bash
-python run.py fetch flask        # issues y eventos  -> data/flask/issues.json
-python run.py gitlog flask       # commits           -> data/flask/commits.json
-python run.py link flask         # enlaces           -> out/flask/links.csv
-python run.py transform flask    # logs de Gource    -> out/flask/*.log
-python run.py eval flask         # métricas          -> out/flask/eval.json
-python run.py render flask --preview
+```powershell
+python run.py fetch jetuml        # issues y eventos  -> data/jetuml/issues.json
+python run.py gitlog jetuml       # commits           -> data/jetuml/commits.json
+python run.py link jetuml         # enlaces           -> out/jetuml/links.csv
+python run.py transform jetuml    # logs y CSV        -> out/jetuml/
+python run.py eval jetuml         # métricas          -> out/jetuml/eval.json
+python run.py render jetuml --log paleta --preview
 ```
 
-`transform` genera además `combined_metodos.log` (colores por método para Gource
-estándar) y `combined_metodos_paleta.log` (paleta del Gource modificado).
+`transform` genera, además de los logs, los CSV que lee el Gource parcheado:
+`issue_lifecycle.csv`, `trace_metadata.csv`, `issue_titles.csv` e
+`issue_files.csv`. Por eso **hay que ejecutar `transform` antes de `render`**.
 
-`--log` acepta `combined` (por defecto), `metodos` o `paleta`.
+`--log` acepta `combined` (por defecto), `metodos` o `paleta`. Solo `paleta`
+necesita el Gource parcheado (leyenda de colores con muestras rectangulares,
+panel de issues y formas BUG/FEAT/ISSUE). `render` detecta automáticamente el
+ejecutable del repositorio.
 
 `--refresh` ignora la caché y vuelve a descargar. `--preview` abre Gource en una
 ventana; sin `--preview` se genera `out/<repo>/video.mp4`.
+
+`seconds_per_day` controla la duración. Para JetUML está en `2`, así que el MP4
+completo dura horas; usa `--preview` para explorar o baja el valor:
+
+```powershell
+python run.py render jetuml --log paleta --preview --set seconds_per_day=0.5
+```
 
 ## Añadir un repositorio nuevo
 
@@ -96,6 +132,8 @@ python run.py link flask --set method='"hybrid"' --set alpha=0.5 --set tau=0.2
 ├── transformer.py      # paso 4: eventos virtuales para Gource
 ├── evaluate.py         # paso 5: TRR y holdout
 ├── render.py           # paso 6: Gource / vídeo
+├── setup.ps1           # prepara .venv y comprueba Gource/FFmpeg (Windows)
+├── Gource/src/release/ # Gource parcheado + DLLs necesarias (Windows)
 ├── repos.toml          # configuración por repositorio
 ├── data/               # instantáneas descargadas (ignoradas por git)
 └── out/                # logs, CSV y vídeo (ignorados por git)
@@ -103,6 +141,39 @@ python run.py link flask --set method='"hybrid"' --set alpha=0.5 --set tau=0.2
 
 `data/` y `out/` son regenerables: se pueden borrar en cualquier momento y
 volver a crear ejecutando el pipeline.
+
+## Solución de problemas
+
+- **Solo aparece la línea de tiempo (Gource normal).** `render` debe usar
+  `Gource/src/release/gource.exe`. Al empezar imprime
+  `[render] Gource: ...`; si apunta a otro binario, revisa `GOURCE_BIN`.
+- **`0xC0000135` al abrir Gource.** Faltan DLLs junto a `gource.exe`. Deben estar
+  las DLLs de `Gource/src/release/` (se versionan en el repositorio).
+- **`0xC0000139`.** Mezcla de DLLs de versiones distintas (típico Boost). Usa las
+  DLLs incluidas en el repositorio, no las de otra instalación.
+- **`No se pudo abrir: trace_metadata.csv`.** Falta ejecutar `transform` o Gource
+  se lanzó desde otro directorio. `render.py` ya lo ejecuta con
+  `cwd=out/<repo>`.
+- **`No se encontró ffmpeg`.** Ejecuta `pip install -r requirements.txt` o
+  instala FFmpeg y define `FFMPEG_BIN`.
+- **`No se encontró Gource`.** Comprueba que existe
+  `Gource/src/release/gource.exe` o define `GOURCE_BIN`.
+- **PowerShell interpreta texto como comando (`Set-Item ... 'del'`).** Es porque
+  se pegó texto explicativo en la consola; ejecuta solo las líneas de comando.
+
+## Recompilar el Gource parcheado
+
+El ejecutable de `Gource/src/release/` ya está compilado. Solo hay que
+recompilarlo si se modifica el código C++ (por ejemplo, la leyenda o los
+paneles). En Windows, con MSYS2 instalado en `C:\msys64`:
+
+```powershell
+.\build_gource.ps1
+```
+
+El script ejecuta `configure`/`make`, aplica `strip` y copia el nuevo
+`gource.exe` a `Gource/src/release/`. En Linux/macOS se puede compilar desde
+`Gource/` con `autogen.sh`, `./configure` y `make`.
 
 ## Cómo funciona
 

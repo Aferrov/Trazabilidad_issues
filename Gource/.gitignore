@@ -11,6 +11,9 @@ debug.log
 Makefile
 Makefile.in
 *.dll
+# Las DLLs del build parcheado se distribuyen con el repositorio para que
+# gource.exe arranque en un clon limpio de Windows.
+!src/release/*.dll
 *.dll.a
 logs/*
 /aclocal.m4

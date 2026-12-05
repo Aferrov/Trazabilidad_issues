@@ -25,6 +25,15 @@ min_holdout_issues = 30             # en auto: mínimo para preferir fuerte o ex
 
 [repos.jetuml]
 full_name = "prmr/JetUML"
+title          = "JetUML - Trazabilidad de Issues"
+seconds_per_day = 2
+gource_args    = [
+    "--hide", "users,filenames",
+    "--dir-name-depth", "2",
+    "--disable-bloom",
+    "--disable-auto-rotate",
+    "--camera-mode", "overview",
+]
 
 [repos.freecodecamp]
 full_name  = "freeCodeCamp/freeCodeCamp"

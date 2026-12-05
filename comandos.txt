@@ -1,0 +1,33 @@
+El repo está preparado para que otra persona lo clone y lo ejecute sin repetir tus problemas. Lo que necesita es Python, Git y su token de GitHub; ya no tiene que instalar Gource ni FFmpeg a mano.
+Pasos para alguien que clona
+git clone <url-del-repositorio>
+cd Trazabilidad_issues
+
+.\setup.ps1
+.\.venv\Scripts\Activate.ps1
+
+notepad token.txt        # pegar su token de GitHub
+python run.py all jetuml --preview
+setup.ps1 hace todo esto:
+1. Crea .venv e instala requirements.txt.
+2. Comprueba que el Gource parcheado y sus DLLs arrancan.
+3. Comprueba FFmpeg (o usa el que viene con imageio-ffmpeg).
+4. Crea token.txt si no existe.
+Qué cambié para evitar tus contratiempos
+- Gource correcto automático: render.py usa Gource/src/release/gource.exe en Windows, sin depender de GOURCE_BIN ni del Gource 0.53.
+- DLLs incluidas: las 28 DLLs necesarias (14 MB) quedan versionadas junto al .exe. Sin esto, un clon falla con 0xC0000135.
+- CSV generados: transform crea issue_lifecycle.csv, trace_metadata.csv, issue_titles.csv e issue_files.csv.
+- Directorio correcto: Gource se ejecuta con cwd=out/<repo>, así encuentra esos CSV.
+- MP4 sin corromper: se filtran los avisos de texto que Gource escribe antes del stream P6.
+- FFmpeg opcional: imageio-ffmpeg en requirements.txt trae un FFmpeg portátil si no hay uno en el PATH.
+- Diagnóstico: al abrir la vista previa imprime [render] Gource: ... para que se vea qué binario usa.
+- README actualizado con instalación desde cero y solución de problemas.
+Importante antes de compartir el repo
+He dejado las DLLs visibles para Git, pero todavía no están commiteadas. Si haces push sin añadirlas, el clon tendrá gource.exe pero fallará al abrirlo. Ejecuta:
+git add Gource/src/release/*.dll
+git add .gitignore Gource/.gitignore README.md render.py requirements.txt setup.ps1 transformer.py repos.toml
+git commit -m "Prepara el proyecto para ejecutarse tras clonar"
+git push
+Son 14 MB de DLLs; es el precio de que funcione en Windows sin instalar MSYS2 ni compilar nada.
+Nota para Linux/macOS
+El gource.exe es solo para Windows. En Linux/macOS hay que compilar el Gource parcheado desde Gource/ o definir GOURCE_BIN. El Gource estándar solo sirve para --log combined y --log metodos.

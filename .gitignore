@@ -6,6 +6,12 @@ data/*
 out/*
 !out/.gitkeep
 
+# Entorno virtual
+.venv/
+
+# Las DLLs de Gource/src/release SÍ se versionan: son necesarias para que el
+# ejecutable parcheado arranque en un clon limpio (Windows).
+
 # Secretos
 token.txt
 .env

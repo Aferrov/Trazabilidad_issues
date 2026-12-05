@@ -175,6 +175,25 @@ def transform(cfg, issues, commits, links):
         for number, data in sorted(info.items()):
             writer.writerow([number, data["title"], data["t0"], data["path"], data["kind"]])
 
+    # CSV que lee el Gource parcheado (GourceTrace) desde el directorio de salida:
+    # ciclo de vida para el panel/Gantt y enlaces issue-commit para el detalle.
+    with open(out / "issue_lifecycle.csv", "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["path", "opened", "closed", "kind"])
+        for number, data in sorted(info.items()):
+            writer.writerow([data["path"], data["t0"], data["t1"] or "", data["kind"]])
+
+    with open(out / "trace_metadata.csv", "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["path", "issue", "sha", "tier", "reason", "score"])
+        for link in links:
+            data = info.get(link["issue"])
+            if not data:
+                continue
+            writer.writerow([data["path"], link["issue"], link["sha"], link["tier"],
+                             clean(link.get("reason", "")).replace(",", ";"),
+                             link.get("score", "")])
+
     print(f"[transform] commits.log={len(c_lines)} issues.log={len(i_lines)} "
           f"captions.log={len(cap_lines)}")
     print(f"[transform] combined_metodos.log={len(m_lines)} "

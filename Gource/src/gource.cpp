@@ -2769,9 +2769,40 @@ static void gtrDrawIssueSymbol(int shape, float cx, float cy, float radius,
     glPopAttrib();
 }
 
+// GTR-LEYENDA-RECT-2026: muestra rectangular para la leyenda.
+// Se usa un rectangulo (no un circulo) para no confundirlo con los nodos
+// circulares de archivo ni con las formas de issue del panel derecho.
+static void gtrDrawLegendSwatch(float x, float y, float w, float h,
+                                const vec3& color, float alpha) {
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glColor4f(color.x,color.y,color.z,alpha);
+    glBegin(GL_QUADS);
+        glVertex2f(x,   y);
+        glVertex2f(x+w, y);
+        glVertex2f(x+w, y+h);
+        glVertex2f(x,   y+h);
+    glEnd();
+
+    // Borde claro para que el rectangulo se lea sobre el fondo oscuro.
+    glColor4f(0.96f,0.98f,1.0f,0.90f);
+    glLineWidth(1.0f);
+    glBegin(GL_LINE_LOOP);
+        glVertex2f(x,   y);
+        glVertex2f(x+w, y);
+        glVertex2f(x+w, y+h);
+        glVertex2f(x,   y+h);
+    glEnd();
+
+    glPopAttrib();
+}
+
 void Gource::drawTraceLegend() {
     const float x=28.0f, y=140.0f;
-    const float shapesX=x+245.0f;
     font.setColour(vec4(0.92f,0.95f,0.98f,1.0f));
     font.print(x,y,"%s","LEYENDA DE COLORES");
 
@@ -2789,7 +2820,7 @@ void Gource::drawTraceLegend() {
     };
     for(int i=0;i<5;++i) {
         const float yy=y+60.0f+25.0f*i;
-        gtrDrawIssueSymbol(0,x+7.0f,yy+4.0f,5.5f,colors[i],1.0f,true,0.0f);
+        gtrDrawLegendSwatch(x, yy+0.5f, 14.0f, 9.0f, colors[i], 1.0f);
         font.setColour(vec4(0.86f,0.90f,0.96f,1.0f));
         font.print(x+24.0f,yy-4.0f,"%s",labels[i]);
     }
