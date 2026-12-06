@@ -4,7 +4,7 @@ Gource lee un solo log, por lo que se fusionan commits.log + issues.log ordenado
 captions.log se pasa aparte (--caption-file).
 
 El log `paleta` necesita el Gource parcheado (GourceTrace) que dibuja la leyenda de
-colores, el panel de issues y las formas BUG/FEAT/ISSUE. Ese build se busca primero
+colores, el panel de issues y las formas BUG/FEATURE/ISSUE. Ese build se busca primero
 en Gource/src/release/gource.exe; también se puede forzar con GOURCE_BIN.
 Gource se ejecuta con cwd=out/<repo> para que encuentre issue_lifecycle.csv,
 trace_metadata.csv, issue_titles.csv e issue_files.csv.

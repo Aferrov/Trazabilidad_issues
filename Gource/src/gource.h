@@ -236,7 +236,21 @@ class Gource : public SDLApp {
     std::vector<time_t> timelineEvents;
     time_t timelineStart = 0;
     time_t timelineEnd = 0;
+    // Intervalo de reproduccion seleccionado.
+    time_t rangeStart = 0;
+    time_t rangeEnd = 0;
+
+    bool rangeFinished = false;
+
+    // Tipo de fecha que se esta editando.
+    // 0 = fecha exacta (F6).
+    // 1 = fecha de inicio.
+    // 2 = fecha de fin.
+    int dateInputMode = 0;
     bool timelineIndexReady = false;
+    // Arrastre de la linea de tiempo.
+    bool timelineDragging = false;
+    float timelineDragPercent = 0.0f;
     bool seekReplay = false;
     time_t seekReplayTarget = 0;
     time_t requestedTime = 0;
@@ -258,6 +272,11 @@ class Gource : public SDLApp {
     void closeIssueInput();
     void searchIssueInput();
     void applyIssueInput();
+    // Seleccion automatica despues de reconstruir.
+    bool pendingIssueSelection = false;
+    std::string pendingIssuePath;
+
+    void completeIssueSelection();
 
     void buildTimelineIndex();
     float timelinePercentForTime(time_t t) const;
@@ -268,6 +287,7 @@ class Gource : public SDLApp {
     void seekToTime(time_t target);
     void seekMonth(int delta);
     void applyDateInput();
+    void resetDateRange();
 
     void toggleCameraMode();
 
@@ -334,6 +354,7 @@ class Gource : public SDLApp {
     bool ganttRecentOnly=true;
     int commitScroll=0;
     void drawTraceIssuePanel();
+    std::string getIssueCreationDate(const std::string& path) const;
     void drawTracePanelBackground();
 
     void drawScene(float dt);

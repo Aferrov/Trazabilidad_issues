@@ -33,7 +33,10 @@ public:
         BUTTON_NONE = 0,
         BUTTON_PREV,
         BUTTON_NEXT,
-        BUTTON_ISSUE
+        BUTTON_ISSUE,
+        BUTTON_START,
+        BUTTON_END,
+        BUTTON_RESET
     };
 
     struct TimelineTick {
@@ -64,6 +67,11 @@ private:
     std::vector<TimelineTick> ticks;
     int month_count;
     bool timeline_ready;
+    time_t range_start = 0;
+    time_t range_end = 0;
+    // Histograma de actividad de issues.
+    std::vector<int> issue_activity;
+    int max_issue_activity = 0;
 
     float current_percent;
     time_t current_time;
@@ -77,6 +85,7 @@ private:
     float replay_progress;
 
     bool date_input_active;
+    int date_input_mode = 0;
     std::string date_input_text;
     std::string date_input_error;
 
@@ -88,14 +97,26 @@ private:
     std::string issue_input_info2;
     std::string issue_input_info3;
 
+    struct RangeLayout {
+        float w;
+        float h;
+        float y;
+        float xs;
+        float xe;
+        float xr;
+        bool showReset;
+    };
+
     float timelineLeft() const;
     float timelineRight() const;
     float timelineWidth() const;
     float percentToX(float p) const;
     float xToPercent(float x) const;
+    RangeLayout rangeLayout() const;
 
     void buildTicks();
     void drawTimeline();
+    void drawRangeControls();
     void drawDateInputBox();
     void drawIssueInputBox();
 
@@ -104,6 +125,10 @@ public:
 
     void init();
 
+    void setDateInputMode(int mode) {
+        date_input_mode = mode;
+    }
+
     void setColour(vec3 col);
 
     void setCaption(const std::string& cap);
@@ -111,6 +136,11 @@ public:
     void setPercent(float percent);
 
     void setTimeline(time_t start, time_t end);
+
+    void setDateRange(time_t start, time_t end);
+
+    void setIssueActivity(const std::vector<time_t>& dates
+    );
 
     void setCurrent(float percent, time_t time, bool requested_differs,
                     float requested_percent, time_t requested_time,

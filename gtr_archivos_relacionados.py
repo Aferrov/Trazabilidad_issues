@@ -205,7 +205,7 @@ def exportar(repo: str, root: Path):
     commits = json.loads(commit_file.read_text(encoding='utf-8'))['commits']
     by_sha={c['sha']:c for c in commits}
     issue_paths={}
-    ipat=re.compile(r'(?:^|/)(BUG|FEAT|ISSUE)_(\d+)\.issue$',re.I)
+    ipat=re.compile(r'(?:^|/)(BUG|FEATURE|FEAT|ISSUE)_(\d+)\.issue$',re.I)
     for line in issues_log.read_text(encoding='utf-8-sig').splitlines():
         p=line.split('|',4)
         if len(p)<4: continue

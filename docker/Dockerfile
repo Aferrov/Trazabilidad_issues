@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src/gource
-COPY GourceTrace/Gource/ .
+COPY gource/Gource/ .
 
 RUN ./autogen.sh && ./configure && make -j"$(nproc)" && make install
 

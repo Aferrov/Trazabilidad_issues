@@ -65,7 +65,7 @@ python run.py render jetuml --log paleta --preview
 
 `--log` acepta `combined` (por defecto), `metodos` o `paleta`. Solo `paleta`
 necesita el Gource parcheado (leyenda de colores con muestras rectangulares,
-panel de issues y formas BUG/FEAT/ISSUE). `render` detecta automáticamente el
+panel de issues y formas BUG/FEATURE/ISSUE). `render` detecta automáticamente el
 ejecutable del repositorio.
 
 `--refresh` ignora la caché y vuelve a descargar. `--preview` abre Gource en una

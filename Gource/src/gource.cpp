@@ -428,29 +428,69 @@ void Gource::buildTimelineIndex() {
     if(timelineEnd <= timelineStart) timelineEnd = timelineStart + 86400;
 
     timelineIndexReady = true;
+
+    rangeStart = timelineStart;
+    rangeEnd = timelineEnd;
+    rangeFinished = false;
+
     slider.setTimeline(timelineStart, timelineEnd);
+
+    // Obtener las fechas de creacion de issues.
+    std::vector<time_t> issueDates;
+
+    for(size_t i = 0;
+        i < issueLifetimes.size();
+        ++i) {
+
+        const IssueLifetime& issue =
+            issueLifetimes[i];
+
+        if(issue.opened > 0) {
+            issueDates.push_back(
+                (time_t)issue.opened
+            );
+        }
+    }
+
+    slider.setIssueActivity(issueDates);
 }
 
 float Gource::timelinePercentForTime(time_t t) const {
-    if(!timelineIndexReady || timelineEnd <= timelineStart) return 0.0f;
-    if(t <= timelineStart) return 0.0f;
-    if(t >= timelineEnd) return 1.0f;
 
-    return (float)((double)(t - timelineStart) /
-                   (double)(timelineEnd - timelineStart));
+    if(!timelineIndexReady ||
+       rangeEnd <= rangeStart)
+        return 0.0f;
+
+    if(t <= rangeStart)
+        return 0.0f;
+
+    if(t >= rangeEnd)
+        return 1.0f;
+
+    return (float)(
+        (double)(t - rangeStart) /
+        (double)(rangeEnd - rangeStart)
+    );
 }
 
-time_t Gource::timelineTimeAtPercent(float percent) const {
-    if(!timelineIndexReady || timelineEvents.empty()) return 0;
+time_t Gource::timelineTimeAtPercent(
+    float percent
+) const {
 
-    percent = std::max(0.0f, std::min(1.0f, percent));
+    if(!timelineIndexReady ||
+       timelineEvents.empty())
+        return 0;
 
-    double span = (double)(timelineEnd - timelineStart);
-    time_t t = timelineStart + (time_t)(span * (double)percent);
+    percent = std::max(
+        0.0f,
+        std::min(1.0f, percent)
+    );
 
-    if(t < timelineStart) t = timelineStart;
-    if(t > timelineEnd) t = timelineEnd;
-    return t;
+    double span =
+        (double)(rangeEnd - rangeStart);
+
+    return rangeStart +
+        (time_t)(span * (double)percent);
 }
 
 time_t Gource::effectiveEventAtOrBefore(time_t t) const {
@@ -487,22 +527,23 @@ float Gource::replayProgress() const {
 
 //peek at the date under the mouse pointer on the slider
 std::string Gource::dateAtPosition(float percent) {
-    if(!timelineIndexReady || timelineEvents.empty()) return std::string();
+
+    if(!timelineIndexReady || timelineEvents.empty())
+        return std::string();
 
     time_t t = timelineTimeAtPercent(percent);
-    std::string date = gtrFormatYMD(t);
 
-    if(!date.empty() && !timelineHasEventOnDay(t)) date += " (sin evento)";
-
-    return date;
+    return gtrFormatYMD(t);
 }
 
 void Gource::seekToTime(time_t target) {
     if(commitlog == 0 || !commitlog->isSeekable() ||
        !timelineIndexReady || timelineEvents.empty()) return;
 
-    if(target < timelineStart) target = timelineStart;
-    if(target > timelineEnd) target = timelineEnd;
+    if(target < rangeStart) target = rangeStart;
+    if(target > rangeEnd) target = rangeEnd;
+
+    rangeFinished = false;
 
     requestedTime = target;
     hasRequestedTime = true;
@@ -510,7 +551,7 @@ void Gource::seekToTime(time_t target) {
     effectiveTime = effectiveEventAtOrBefore(target);
     if(effectiveTime <= 0) effectiveTime = timelineEvents.front();
 
-    if(paused) paused = false;
+    if(paused || timelineDragging) paused = false;
 
     // Reconstruccion segura: limpiar el estado y releer TODOS los eventos
     // desde el inicio. El bucle normal de update procesa solo los que
@@ -547,36 +588,156 @@ void Gource::seekMonth(int delta) {
     seekToTime(target);
 }
 
+void Gource::resetDateRange() {
+
+    if(!timelineIndexReady ||
+       timelineEvents.empty()) return;
+
+    // Recuperar las fechas originales.
+    rangeStart = timelineStart;
+    rangeEnd = timelineEnd;
+    rangeFinished = false;
+
+    // Restaurar la barra temporal.
+    slider.setTimeline(rangeStart, rangeEnd);
+    slider.setDateRange(rangeStart, rangeEnd);
+
+    // Restaurar el histograma completo.
+    std::vector<time_t> dates;
+
+    for(size_t i = 0;
+        i < issueLifetimes.size(); ++i) {
+
+        time_t opened =
+            (time_t)issueLifetimes[i].opened;
+
+        if(opened >= rangeStart &&
+           opened <= rangeEnd) {
+
+            dates.push_back(opened);
+        }
+    }
+
+    slider.setIssueActivity(dates);
+
+    // Limpiar el editor de fechas.
+    dateInputActive = false;
+    dateInputMode = 0;
+    dateInput.clear();
+    dateInputError.clear();
+
+    ganttScroll = 0;
+
+    // Reconstruir desde el inicio original.
+    seekToTime(rangeStart);
+}
+
 void Gource::applyDateInput() {
-    if(!timelineIndexReady || timelineEvents.empty()) {
+
+    if(!timelineIndexReady ||
+       timelineEvents.empty()) {
+
         dateInputError = "Historial no disponible";
         return;
     }
 
     time_t selected = 0;
+
     if(!gtrParseYMD(dateInput, selected)) {
         dateInputError = "Formato: YYYY-MM-DD";
         return;
     }
 
-    time_t first_day = gtrDayStart(timelineStart);
-    time_t last_day  = gtrDayStart(timelineEnd);
+    if(selected < gtrDayStart(timelineStart) ||
+       selected > gtrDayStart(timelineEnd)) {
 
-    if(selected < first_day || selected > last_day) {
         dateInputError = "Fecha fuera del historial";
         return;
     }
 
-    // Incluir todos los eventos del dia seleccionado.
-    seekToTime(gtrDayEnd(selected));
+    time_t newStart = rangeStart;
+    time_t newEnd = rangeEnd;
+
+    if(dateInputMode == 1) {
+
+        newStart = std::max(
+            timelineStart,
+            gtrDayStart(selected)
+        );
+
+    } else if(dateInputMode == 2) {
+
+        newEnd = std::min(
+            timelineEnd,
+            gtrDayEnd(selected)
+        );
+    }
+
+    if(newStart >= newEnd) {
+
+        dateInputError =
+            "Inicio debe ser anterior al fin";
+
+        return;
+    }
+
+    if(dateInputMode != 0) {
+
+        rangeStart = newStart;
+        rangeEnd = newEnd;
+        rangeFinished = false;
+
+        slider.setTimeline(rangeStart, rangeEnd);
+        slider.setDateRange(rangeStart, rangeEnd);
+
+        // Reconstruir histograma del intervalo.
+        std::vector<time_t> dates;
+
+        for(size_t i = 0;
+            i < issueLifetimes.size();
+            ++i) {
+
+            time_t opened =
+                (time_t)issueLifetimes[i].opened;
+
+            if(opened >= rangeStart &&
+               opened <= rangeEnd) {
+
+                dates.push_back(opened);
+            }
+        }
+
+        slider.setIssueActivity(dates);
+
+        // Reconstruir grafo desde el inicio elegido.
+        seekToTime(rangeStart);
+
+    } else {
+
+        time_t target = gtrDayEnd(selected);
+
+        if(gtrDayStart(selected) >
+               gtrDayStart(rangeEnd) ||
+           target < rangeStart) {
+
+            dateInputError =
+                "Fecha fuera del intervalo";
+
+            return;
+        }
+
+        seekToTime(std::min(target, rangeEnd));
+    }
 
     dateInputActive = false;
     dateInput.clear();
     dateInputError.clear();
+    dateInputMode = 0;
 }
 
 void Gource::openIssueInput() {
     dateInputActive = false;
+    dateInputMode = 0;
     dateInput.clear();
     dateInputError.clear();
 
@@ -641,18 +802,124 @@ void Gource::searchIssueInput() {
 }
 
 void Gource::applyIssueInput() {
-    if(!issueSearchFound) {
-        searchIssueInput();
-        return;
-    }
+
+    // Buscar y confirmar con un solo Enter.
+    searchIssueInput();
+
+    if(!issueSearchFound) return;
 
     if(issueSearchOpened <= 0) {
-        issueInputError = "Issue sin fecha de creacion valida";
+        issueInputError = "Issue sin fecha valida";
         return;
     }
 
-    seekToTime(issueSearchOpened);
+    const int number = issueSearchNumber;
+    const time_t target = issueSearchOpened;
+
+    // Respetar el intervalo seleccionado.
+    if(target < rangeStart || target > rangeEnd) {
+        issueInputError = "Issue fuera del intervalo";
+        return;
+    }
+
+    std::string path;
+
+    for(size_t i = 0; i < issueLifetimes.size(); ++i) {
+
+        if(issueLifetimes[i].number == number) {
+            path = issueLifetimes[i].path;
+            break;
+        }
+    }
+
+    if(path.empty()) {
+        issueInputError = "Ruta no encontrada";
+        return;
+    }
+
+    while(!path.empty() && path[0] == '/') {
+        path.erase(0, 1);
+    }
+
+    // Cerrar el campo de busqueda.
     closeIssueInput();
+
+    // Iniciar la reconstruccion.
+    seekToTime(target);
+
+    // Guardar la seleccion pendiente.
+    pendingIssuePath = path;
+    pendingIssueSelection = true;
+
+    paused = false;
+}
+
+void Gource::completeIssueSelection() {
+
+    if(!pendingIssueSelection || seekReplay)
+        return;
+
+    RFile* item = 0;
+
+    std::map<std::string, RFile*>::iterator fi =
+        files.find("/" + pendingIssuePath);
+
+    if(fi == files.end()) {
+        fi = files.find(pendingIssuePath);
+    }
+
+    if(fi != files.end()) {
+        item = fi->second;
+    }
+
+    // Busqueda alternativa por ruta completa.
+    if(item == 0) {
+
+        for(std::map<std::string, RFile*>::iterator
+            it = files.begin();
+            it != files.end(); ++it) {
+
+            if(it->second == 0)
+                continue;
+
+            std::string candidate =
+                it->second->fullpath;
+
+            while(!candidate.empty() &&
+                  candidate[0] == '/') {
+
+                candidate.erase(0, 1);
+            }
+
+            if(candidate == pendingIssuePath) {
+                item = it->second;
+                break;
+            }
+        }
+    }
+
+    pendingIssueSelection = false;
+    pendingIssuePath.clear();
+
+    // Pausar al finalizar la reconstruccion.
+    paused = false;
+
+    if(item == 0) {
+        openIssueInput();
+        issueInputError = "Nodo no encontrado";
+        return;
+    }
+
+    // Seleccionar el issue automaticamente.
+    selectFile(item);
+
+    commitScroll = 0;
+    gtrFilesScroll = 0;
+
+    // Mostrar archivos relacionados.
+    gtrFilesTab = true;
+
+    updateTime(currtime);
 }
 
 void Gource::grabMouse(bool grab_mouse) {
@@ -739,6 +1006,30 @@ void Gource::mouseMove(SDL_MouseMotionEvent *e) {
 
     cursor.updatePos(mousepos);
 
+    // Actualizar la vista previa durante el arrastre.
+    if(timelineDragging) {
+
+        const Bounds2D& b = slider.getBounds();
+
+        const float left = b.min.x + 8.0f;
+        const float right = b.max.x - 8.0f;
+
+        timelineDragPercent = std::max(
+            0.0f,
+            std::min(
+                1.0f,
+                (mousepos.x - left) /
+                std::max(1.0f, right - left)
+            )
+        );
+
+        slider.setCaption(
+            dateAtPosition(timelineDragPercent)
+        );
+
+        return;
+    }
+
     float pos;
 
     if(!gGourceSettings.hide_progress && slider.mouseOver(mousepos, &pos)) {
@@ -788,7 +1079,25 @@ void Gource::mouseClick(SDL_MouseButtonEvent *e) {
     if(commitlog==0) return;
     if(gGourceSettings.disable_input) return;
     if(gGourceSettings.hide_mouse) return;
+    mousepos = vec2(e->x, e->y);
 
+    // Finalizar el arrastre y reconstruir el grafo.
+    if(e->type == SDL_MOUSEBUTTONUP &&
+    e->button == SDL_BUTTON_LEFT &&
+    timelineDragging) {
+
+        timelineDragging = false;
+        mouseclicked = false;
+        mousedragged = false;
+
+        seekToTime(
+            timelineTimeAtPercent(
+                timelineDragPercent
+            )
+        );
+
+        return;
+    }
     //mouse click should stop the cursor being idle
     cursor.updatePos(mousepos);
 
@@ -842,6 +1151,39 @@ void Gource::mouseClick(SDL_MouseButtonEvent *e) {
 
         if(canSeek()) {
             PositionSlider::Button button = slider.hitButton(mousepos);
+            // Restaurar el historial completo.
+            if(button == PositionSlider::BUTTON_RESET) {
+
+                mouseclicked = false;
+                mousedragged = false;
+                timelineDragging = false;
+
+                closeIssueInput();
+
+                resetDateRange();
+
+                return;
+            }
+            if(button == PositionSlider::BUTTON_START ||
+            button == PositionSlider::BUTTON_END) {
+
+                mouseclicked = false;
+                mousedragged = false;
+                timelineDragging = false;
+
+                closeIssueInput();
+
+                dateInputMode =
+                    (button == PositionSlider::BUTTON_START)
+                    ? 1 : 2;
+
+                dateInputActive = true;
+                dateInput.clear();
+                dateInputError.clear();
+
+                return;
+            }
+
             if(button == PositionSlider::BUTTON_ISSUE) {
                 openIssueInput();
                 return;
@@ -856,8 +1198,21 @@ void Gource::mouseClick(SDL_MouseButtonEvent *e) {
             }
 
             float position;
-            if(slider.click(mousepos, &position)) {
-                seekToTime(timelineTimeAtPercent(position));
+
+            if(!gGourceSettings.hide_progress &&
+            slider.click(mousepos, &position)) {
+
+                timelineDragging = true;
+                timelineDragPercent = position;
+
+                mouseclicked = false;
+                mousedragged = false;
+
+                slider.setCaption(
+                    dateAtPosition(position)
+                );
+
+                return;
             }
         }
     }
@@ -1023,9 +1378,18 @@ void Gource::keyPress(SDL_KeyboardEvent *e) {
 
     if (e->type == SDL_KEYUP) return;
 
+    // Restaurar todo el historial del repositorio.
+    if(e->type == SDL_KEYDOWN &&
+    e->keysym.sym == SDLK_F5) {
+
+        resetDateRange();
+        return;
+    }
+
     // GTR-TIMELINE-2026-v1: F6 abre un selector de fecha exacta YYYY-MM-DD.
     if(e->type == SDL_KEYDOWN && e->keysym.sym == SDLK_F6) {
         closeIssueInput();
+        dateInputMode = 0;
         dateInputActive = !dateInputActive;
         dateInput.clear();
         dateInputError.clear();
@@ -1086,6 +1450,7 @@ void Gource::keyPress(SDL_KeyboardEvent *e) {
 
         if(e->keysym.sym == SDLK_ESCAPE) {
             dateInputActive = false;
+            dateInputMode = 0;
             dateInput.clear();
             dateInputError.clear();
             return;
@@ -1703,6 +2068,13 @@ void Gource::readLog() {
 
 void Gource::processCommit(const RCommit& commit, float t) {
 
+        // Filtrar eventos fuera del intervalo seleccionado.
+    if(timelineIndexReady) {
+        if(commit.timestamp < rangeStart ||
+           commit.timestamp > rangeEnd) {
+            return;
+        }
+    }
     //find files of this commit or create it
     for(std::list<RCommitFile>::const_iterator it = commit.files.begin(); it != commit.files.end(); it++) {
 
@@ -2249,7 +2621,13 @@ void Gource::logic(float t, float dt) {
     }
 
     currtime += seconds;
+    if(!seekReplay &&
+    rangeEnd > 0 &&
+    currtime >= rangeEnd) {
 
+        currtime = rangeEnd;
+        subseconds = 0.0f;
+    }
     // delete files
     for(std::vector<RFile*>::iterator it = gGourceRemovedFiles.begin(); it != gGourceRemovedFiles.end(); it++) {
         deleteFile(*it);
@@ -2265,10 +2643,21 @@ void Gource::logic(float t, float dt) {
 
         //auto skip ahead, unless stop_position_reached
         if(!seekReplay && gGourceSettings.auto_skip_seconds>=0.0 && idle_time >= gGourceSettings.auto_skip_seconds && !stop_position_reached) {
-            currtime = lasttime = commit.timestamp;
-            idle_time = 0.0;
-        }
+            if(rangeEnd > 0 &&
+            commit.timestamp > rangeEnd) {
 
+                currtime = rangeEnd;
+
+            } else {
+
+                currtime = lasttime = commit.timestamp;
+            }
+
+            idle_time = 0.0f;
+        }
+        if(rangeEnd > 0 &&
+        commit.timestamp > rangeEnd)
+            break;
         if(commit.timestamp > currtime) break;
 
         processCommit(commit, t);
@@ -2295,12 +2684,38 @@ void Gource::logic(float t, float dt) {
     // <= fecha solicitada. Los commits posteriores quedan en cola para la
     // reproduccion normal y el estado reconstruido no se descarta.
     if(seekReplay && ((commitlog->isFinished() && commitqueue.empty()) ||
-                      (!commitqueue.empty() && commitqueue.front().timestamp > seekReplayTarget))) {
+                  (!commitqueue.empty() && commitqueue.front().timestamp > seekReplayTarget))) {
+
         seekReplay = false;
         currtime = lasttime = seekReplayTarget;
         subseconds = 0.0;
+
+        // Seleccionar el issue cuando el grafo este listo.
+        completeIssueSelection();
     }
 
+    if(!seekReplay &&
+    rangeEnd > 0 &&
+    currtime >= rangeEnd &&
+    (
+        (!commitqueue.empty() &&
+            commitqueue.front().timestamp > rangeEnd)
+        ||
+        (commitqueue.empty() &&
+            (commitlog->isFinished() ||
+            stop_position_reached))
+    )) {
+
+        currtime = rangeEnd;
+        lasttime = rangeEnd;
+
+        subseconds = 0.0f;
+
+        rangeFinished = true;
+        paused = true;
+
+        updateTime(rangeEnd);
+    }
     // La barra no debe invadir el panel derecho de trazabilidad.
     slider.setRightMargin((float)std::min(390, display.width / 3) + 15.0f);
     slider.resize();
@@ -2408,6 +2823,24 @@ void Gource::logic(float t, float dt) {
 }
 
 void Gource::mousetrace(float dt) {
+
+    if(canSeek() &&
+    !gGourceSettings.hide_progress &&
+    slider.hitButton(mousepos) !=
+        PositionSlider::BUTTON_NONE) {
+
+        return;
+    }
+
+    if(timelineDragging)
+        return;
+
+    if(canSeek() &&
+    !gGourceSettings.hide_progress &&
+    slider.getBounds().contains(mousepos)) {
+
+        return;
+    }
 
     vec3 cam_pos = camera.getPos();
 
@@ -2698,13 +3131,32 @@ void Gource::loadTraceMetadata(const std::string& filename) {
             count);
 }
 // GTR-FORMAS-LEYENDA-v1: forma = tipo de issue, color = metodo de trazabilidad.
-// 0 = BUG (circulo), 1 = FEAT (cuadrado), 2 = ISSUE (rombo).
+// 0 = BUG (circulo), 1 = FEATURE (cuadrado), 2 = ISSUE (rombo).
 static int gtrIssueTypeFromPath(const std::string& path) {
     const std::string::size_type slash = path.find_last_of('/');
     const std::string name = slash == std::string::npos ? path : path.substr(slash+1);
     if(name.compare(0,4,"BUG_") == 0) return 0;
-    if(name.compare(0,5,"FEAT_") == 0) return 1;
+    if(name.compare(0,8,"FEATURE_") == 0) return 1;
+    if(name.compare(0,5,"FEAT_") == 0) return 1; // datos anteriores a la normalizacion
     return 2;
+}
+
+// GTR-NORMALIZAR-2026: muestra FEATURE aunque el dato antiguo use FEAT.
+static std::string gtrDisplayIssueName(std::string name) {
+    const std::string::size_type slash = name.find_last_of('/');
+    const std::string::size_type start = (slash == std::string::npos) ? 0 : slash + 1;
+    if(name.compare(start, 5, "FEAT_") == 0)
+        name.insert(start + 4, "URE");
+    return name;
+}
+
+// GTR-NORMALIZAR-2026: etiqueta visible del metodo de enlace.
+static std::string gtrTierLabel(const std::string& tier) {
+    if(tier == "explicit") return "Explicito";
+    if(tier == "pr") return "PR";
+    if(tier == "heuristic" || tier == "lsa") return "LSA";
+    if(tier == "none") return "Sin enlace";
+    return tier;
 }
 
 static void gtrDrawIssueSymbol(int shape, float cx, float cy, float radius,
@@ -2849,30 +3301,165 @@ std::vector<IssueLifetime> issueLifetimes;
 void loadIssueLifetimes();
 void drawActiveIssuesGantt();
 
+
 void Gource::drawTracePanelBackground() {
 
-        const float panelWidth =(float)std::min(390, display.width / 3);
+    const float panelWidth =
+        (float)std::min(390, display.width / 3);
 
-        const float left = display.width - panelWidth;
+    const float left = display.width - panelWidth;
 
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_TEXTURE_2D);
 
-        glDisable(GL_TEXTURE_2D);
+    // Fondo del panel derecho.
+    glColor4f(0.08f, 0.09f, 0.12f, 1.0f);
 
-        // Color oscuro del panel
-        glColor4f(0.08f, 0.09f, 0.12f, 1.0f);
+    glBegin(GL_QUADS);
+        glVertex2f(left, 0.0f);
+        glVertex2f(display.width, 0.0f);
+        glVertex2f(display.width, display.height);
+        glVertex2f(left, display.height);
+    glEnd();
 
-        glBegin(GL_QUADS);
-            glVertex2f(left, 0.0f);
-            glVertex2f(display.width, 0.0f);
-            glVertex2f(display.width, display.height);
-            glVertex2f(left, display.height);
-        glEnd();
+    // Buscador permanente de issues.
+    const float bx = left + 20.0f;
+    const float by = 22.0f;
+    const float bw = panelWidth - 40.0f;
+    const float bh = 32.0f;
 
-        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        glEnable(GL_TEXTURE_2D);
+    const bool hover =
+        mousepos.x >= bx &&
+        mousepos.x <= bx + bw &&
+        mousepos.y >= by &&
+        mousepos.y <= by + bh;
+
+    if(hover)
+        glColor4f(0.16f, 0.23f, 0.25f, 1.0f);
+    else
+        glColor4f(0.12f, 0.15f, 0.19f, 1.0f);
+
+    glBegin(GL_QUADS);
+        glVertex2f(bx, by);
+        glVertex2f(bx + bw, by);
+        glVertex2f(bx + bw, by + bh);
+        glVertex2f(bx, by + bh);
+    glEnd();
+
+    // Borde del buscador.
+    glColor4f(0.32f, 0.40f, 0.45f, 1.0f);
+
+    glBegin(GL_LINE_LOOP);
+        glVertex2f(bx, by);
+        glVertex2f(bx + bw, by);
+        glVertex2f(bx + bw, by + bh);
+        glVertex2f(bx, by + bh);
+    glEnd();
+
+    // Icono de lupa.
+    const float cx = bx + 15.0f;
+    const float cy = by + 14.0f;
+    const float r = 5.0f;
+
+    glColor4f(0.75f, 0.82f, 0.86f, 1.0f);
+
+    glBegin(GL_LINE_LOOP);
+        for(int i = 0; i < 24; ++i) {
+            float a = i * 6.2831853f / 24.0f;
+            glVertex2f(
+                cx + cosf(a) * r,
+                cy + sinf(a) * r
+            );
+        }
+    glEnd();
+
+    glBegin(GL_LINES);
+        glVertex2f(cx + 4.0f, cy + 4.0f);
+        glVertex2f(cx + 9.0f, cy + 9.0f);
+    glEnd();
+
+    glEnable(GL_TEXTURE_2D);
+
+    font.setColour(vec4(
+        0.85f, 0.89f, 0.92f, 1.0f
+    ));
+
+    font.draw(
+        bx + 32.0f,
+        by + 9.0f,
+        "Buscar issue por ID"
+    );
+
+    font.setColour(vec4(
+        0.55f, 0.60f, 0.65f, 1.0f
+    ));
+
+    font.draw(
+        bx + bw - 28.0f,
+        by + 9.0f,
+        "F7"
+    );
+
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
+
+static std::string gtrFormatLifetime(long long seconds) {
+    if(seconds < 0) seconds = 0;
+
+    const long long minute = 60LL;
+    const long long hour   = 60LL * minute;
+    const long long day    = 24LL * hour;
+    const long long month  = 30LL * day;
+    const long long year   = 365LL * day;
+
+    char buf[64];
+
+    if(seconds >= year) {
+        const long long years = seconds / year;
+        const long long months = (seconds % year) / month;
+
+        if(months > 0)
+            std::snprintf(buf, sizeof(buf), "%llda %lldm", years, months);
+        else
+            std::snprintf(buf, sizeof(buf), "%llda", years);
+
+    } else if(seconds >= month) {
+        const long long months = seconds / month;
+        const long long days = (seconds % month) / day;
+
+        if(days > 0)
+            std::snprintf(buf, sizeof(buf), "%lldm %lldd", months, days);
+        else
+            std::snprintf(buf, sizeof(buf), "%lldm", months);
+
+    } else if(seconds >= day) {
+        const long long days = seconds / day;
+        const long long hours = (seconds % day) / hour;
+
+        if(hours > 0)
+            std::snprintf(buf, sizeof(buf), "%lldd %lldh", days, hours);
+        else
+            std::snprintf(buf, sizeof(buf), "%lldd", days);
+
+    } else if(seconds >= hour) {
+        const long long hours = seconds / hour;
+        const long long mins = (seconds % hour) / minute;
+
+        if(mins > 0)
+            std::snprintf(buf, sizeof(buf), "%lldh %lldm", hours, mins);
+        else
+            std::snprintf(buf, sizeof(buf), "%lldh", hours);
+
+    } else {
+        std::snprintf(buf, sizeof(buf), "%lldm", seconds / minute);
     }
+
+    return std::string(buf);
+}
+
+
 void Gource::drawActiveIssuesGantt() {
     const long long now = !commitqueue.empty()
         ? (long long)currtime : (long long)lasttime;
@@ -2883,9 +3470,21 @@ void Gource::drawActiveIssuesGantt() {
     int totalOpen = 0;
     std::vector<const IssueLifetime*> active;
     for(size_t i=0; i<issueLifetimes.size(); ++i) {
+
         const IssueLifetime& q = issueLifetimes[i];
-        if(q.opened <= now && (q.closed < 0 || now < q.closed)) {
+
+        // Mostrar issues creados dentro del intervalo.
+        if(timelineIndexReady &&
+        (q.opened < (long long)rangeStart ||
+            q.opened > (long long)rangeEnd)) {
+            continue;
+        }
+
+        if(q.opened <= now &&
+        (q.closed < 0 || now < q.closed)) {
+
             ++totalOpen;
+
             if(!ganttRecentOnly || q.opened >= windowStart)
                 active.push_back(&q);
         }
@@ -2904,7 +3503,10 @@ void Gource::drawActiveIssuesGantt() {
     const float firstRowY = y + 87.0f;
     const float rowHeight = 27.0f;
     const float barLeft = x+130.0f;
-    const float barRight = display.width-22.0f;
+    const float barRightLimit = display.width-22.0f;
+    // Reservar una columna a la derecha para el tiempo de vida exacto.
+    const float lifetimeCol = (barRightLimit - barLeft > 150.0f) ? 64.0f : 0.0f;
+    const float barRight = barRightLimit - lifetimeCol;
     const float barWidth = std::max(10.0f, barRight-barLeft);
 
     font.setColour(vec4(1.0f));
@@ -2930,8 +3532,11 @@ void Gource::drawActiveIssuesGantt() {
         const std::string::size_type slash=name.find_last_of('/');
         if(slash != std::string::npos) name=name.substr(slash+1);
         if(name.size()>=6 && name.substr(name.size()-6)==".issue") name.erase(name.size()-6);
+        name = gtrDisplayIssueName(name);
         if(name.size()>16) name=name.substr(0,15)+"...";
         const vec3 col=traceIssueColour(q.path);
+        // Vida transcurrida hasta el instante simulado actual (coincide con la barra).
+        const std::string lifetime = gtrFormatLifetime(now - q.opened);
 
         const long long t0=std::max(q.opened,windowStart);
         float frac=(float)(t0-windowStart)/(float)window;
@@ -2959,7 +3564,7 @@ void Gource::drawActiveIssuesGantt() {
             while(!pp.empty() && pp[0]=='/') pp.erase(0,1);
             selected=(pp==selPath);
         }
-        font.setColour(selected?vec4(0.957f,0.855f,0.533f,1.0f):vec4(col,1.0f));
+        font.setColour(selected?vec4(0.753f,0.518f,0.988f,1.0f):vec4(col,1.0f));
         // Simbolos del panel derecho con superficie equivalente.
         const int shape = gtrIssueTypeFromPath(q.path);
         const float symbolRadius = 6.0f;
@@ -2975,6 +3580,18 @@ void Gource::drawActiveIssuesGantt() {
             0.0f
         );
         font.print(x+20.0f,yy-2.0f,"%s",name.c_str());
+
+        // Tiempo de vida exacto junto a la barra.
+        if(lifetimeCol > 0.0f) {
+            font.setColour(vec4(0.75f,0.82f,0.90f,1.0f));
+            font.print(barRight+6.0f, yy-2.0f, "%s", lifetime.c_str());
+        } else {
+            const float lifeWidth = font.getWidth(lifetime);
+            if(barRight - startX >= lifeWidth + 8.0f) {
+                font.setColour(vec4(1.0f,1.0f,1.0f,0.95f));
+                font.print(barRight-lifeWidth-4.0f, yy-2.0f, "%s", lifetime.c_str());
+            }
+        }
     }
     font.setColour(vec4(0.75f,0.80f,0.87f,1.0f));
     if(total>shown) {
@@ -3043,7 +3660,7 @@ void Gource::drawGrowingIssues() {
         const float growth = std::min(1.0f, age / 30.0f);
         const vec3 colour = traceIssueColour(p);
         const bool isSelected = selectedFile != 0 && selectedFile == fi->second;
-        const vec3 ring = isSelected ? vec3(0.957f, 0.855f, 0.533f) : colour;
+        const vec3 ring = isSelected ? vec3(0.753f, 0.518f, 0.988f) : colour;
 
         // Figura base: 1.7x el radio del archivo normal; seleccionada: 2x la figura base.
         const float normalFileRadius = gGourceFileDiameter * 1.05f * 0.5f;
@@ -3074,19 +3691,55 @@ void Gource::drawGrowingIssues() {
 
 
 bool Gource::handleTracePanelClick() {
+    
     if(!mouseclicked) return false;
-    const int panelWidth=std::min(390,display.width/3);
-    if(mousepos.x < display.width-panelWidth) return false;
-    const float x=display.width-panelWidth+20.0f;
-    const bool detail=selectedFile!=0 && selectedFile->fullpath.size()>=6 &&
-        selectedFile->fullpath.compare(selectedFile->fullpath.size()-6,6,".issue")==0;
-    // Cerrar detalles: boton textual en esquina superior derecha.
-    if(detail && mousepos.x >= display.width-95.0f &&
-        mousepos.y >= 84.0f && mousepos.y <= 112.0f) {
-        selectFile(0);
-        commitScroll=0;
+
+    const int panelWidth = std::min(390, display.width / 3);
+
+    if(mousepos.x < display.width - panelWidth)
+        return false;
+
+    const float x = display.width - panelWidth + 20.0f;
+
+    // GTR: Buscador permanente de issues.
+    const float searchX = x;
+    const float searchY = 22.0f;
+    const float searchW = panelWidth - 40.0f;
+    const float searchH = 32.0f;
+
+    if(mousepos.x >= searchX &&
+       mousepos.x <= searchX + searchW &&
+       mousepos.y >= searchY &&
+       mousepos.y <= searchY + searchH) {
+
+        mouseclicked = false;
+        mousedragged = false;
+        timelineDragging = false;
+
+        openIssueInput();
+
         return true;
     }
+
+    // Verificar si existe una issue seleccionada.
+    const bool detail = selectedFile != 0 &&
+        selectedFile->fullpath.size() >= 6 &&
+        selectedFile->fullpath.compare(
+            selectedFile->fullpath.size() - 6,
+            6,
+            ".issue"
+        ) == 0;
+
+    // Cerrar detalles: boton textual en esquina superior derecha.
+    if(detail && mousepos.x >= display.width - 95.0f &&
+       mousepos.y >= 84.0f && mousepos.y <= 112.0f) {
+
+        selectFile(0);
+        commitScroll = 0;
+
+        return true;
+    }
+
 
     const long long now=!commitqueue.empty() ? (long long)currtime : (long long)lasttime;
     if(now<=0) return true;
@@ -3242,7 +3895,7 @@ void Gource::gtrDrawRelatedFileHighlights() {
         if(f==files.end() || !f->second || f->second->isHidden()) continue;
         const vec2 to=f->second->getAbsolutePos();
         if(lines<12) {
-            glColor4f(0.957f,0.855f,0.533f,0.35f);
+            glColor4f(0.753f,0.518f,0.988f,0.35f);
             glLineWidth(1.15f);
             glBegin(GL_LINES);
             glVertex3f(from.x,from.y,0.09f);
@@ -3250,7 +3903,7 @@ void Gource::gtrDrawRelatedFileHighlights() {
             glEnd();
             ++lines;
         }
-        glColor4f(0.957f,0.855f,0.533f,0.95f);
+        glColor4f(0.753f,0.518f,0.988f,0.95f);
         glLineWidth(2.1f);
         const float radius=gGourceFileDiameter*0.9f;
         glBegin(GL_LINE_LOOP);
@@ -3264,118 +3917,413 @@ void Gource::gtrDrawRelatedFileHighlights() {
     glPopAttrib();
 }
 
+
 void Gource::drawTraceIssuePanel() {
+
     if(selectedFile == 0) return;
+
     const std::string& path = selectedFile->fullpath;
-    if(path.size() < 6 || path.compare(path.size()-6, 6, ".issue") != 0) return;
 
-    // GTR-RELATED-FILES-2026-v1: F9 alterna archivos / commits.
-    if(gtrFilesTab) {
-        const float pw=(float)std::min(390,display.width/3);
-        const float xx=display.width-pw+20.0f;
-        const float yy=91.0f;
-        const std::string issuePath=gtrNormalizedPath(selectedFile->fullpath);
-        std::map<std::string,std::vector<GTRRelatedFile> >::const_iterator it=gtrRelatedFiles.find(issuePath);
-        font.setColour(vec4(0.92f,0.95f,0.99f,1.0f));
-        font.print(xx,yy,"%s","ARCHIVOS RELACIONADOS CON EL ISSUE");
-        font.print(display.width-86.0f,yy,"%s","[Cerrar]");
-        std::string name=issuePath.substr(issuePath.find_last_of('/')==std::string::npos ? 0 : issuePath.find_last_of('/')+1);
-        font.setColour(vec4(0.957f,0.855f,0.533f,1.0f));
-        font.print(xx,yy+32.0f,"%s",name.c_str());
-        const long long now=!commitqueue.empty() ? (long long)currtime : (long long)lasttime;
-        std::map<std::string,int> unique;  // ruta -> cantidad de commits enlazados ya ocurridos
-        if(it!=gtrRelatedFiles.end()) {
-            for(size_t k=0;k<it->second.size();++k) {
-                const GTRRelatedFile& f=it->second[k];
-                if(f.timestamp<=now) unique[f.path]++;
-            }
-        }
-        const int total=(int)unique.size();
-        const int capacity=5;
-        gtrFilesScroll=std::max(0,std::min(gtrFilesScroll,std::max(0,total-capacity)));
-        font.setColour(vec4(0.9f,0.93f,0.96f,1.0f));
-        font.print(xx,yy+67.0f,"Archivos: %d (hasta esta fecha)",total);
-        int idx=0,shown=0;
-        for(std::map<std::string,int>::const_iterator f=unique.begin();f!=unique.end();++f,++idx) {
-            if(idx<gtrFilesScroll) continue;
-            if(shown>=capacity) break;
-            const std::string::size_type slash=f->first.find_last_of('/');
-            std::string shortName=f->first;
-            if(shortName.size()>35) shortName="..."+shortName.substr(shortName.size()-32);
-            font.setColour(vec4(0.78f,0.84f,0.94f,1.0f));
-            font.print(xx,yy+103.0f+shown*27.0f,"%s",shortName.c_str());
-            font.setColour(vec4(0.957f,0.855f,0.533f,1.0f));
-            font.print(display.width-56.0f,yy+103.0f+shown*27.0f,"x%d",f->second);
-            ++shown;
-        }
-        font.setColour(vec4(0.72f,0.78f,0.86f,1.0f));
-        if(!total) font.print(xx,yy+113.0f,"%s","Sin archivos vinculados hasta ahora");
-        font.print(xx,yy+247.0f,"%d-%d / %d | F9: commits | Shift+PgUp/PgDn",
-            total?gtrFilesScroll+1:0,gtrFilesScroll+shown,total);
-        font.setColour(vec4(1.0f));
+    if(path.size() < 6 ||
+       path.compare(path.size()-6, 6, ".issue") != 0)
         return;
-    }
 
+    // ==========================================
+    // DISTRIBUCION COMUN PARA AMBAS PESTANAS
+    // ==========================================
 
-    const float panelWidth = (float)std::min(390, display.width / 3);
+    const float panelWidth =
+        (float)std::min(390, display.width / 3);
+
     const float x = display.width - panelWidth + 20.0f;
     const float y = 91.0f;
 
-    font.setColour(vec4(1.0f));
-    font.print(x, y, "%s", "TRAZABILIDAD DEL ISSUE");
-    font.setColour(vec4(0.957f, 0.855f, 0.533f, 1.0f));
-    font.print(display.width-86.0f, y, "%s", "[Cerrar]");
+    const float nameY    = y + 30.0f;
+    const float dateY    = y + 53.0f;
+    const float dividerY = y + 73.0f;
+    const float countY   = y + 83.0f;
+    const float firstY   = y + 112.0f;
+    const float rowHeight = 24.0f;
+    const float footerY  = y + 238.0f;
 
-    const std::string::size_type slash = path.find_last_of('/');
-    const std::string filename = slash == std::string::npos ? path : path.substr(slash+1);
-    font.setColour(vec4(0.77f, 0.84f, 0.96f, 1.0f));
-    gtrDrawIssueSymbol(gtrIssueTypeFromPath(path),x+7.0f,y+24.0f,7.0f,
-                       traceIssueColour(path),1.0f,true,0.0f);
-    font.print(x+21.0f, y+32.0f, "%s", filename.c_str());
+    const std::string creationDate =
+        getIssueCreationDate(path);
 
-    std::string p = path;
-    while(!p.empty() && p[0] == '/') p.erase(0, 1);
-    std::map<std::string, std::vector<TraceLink> >::const_iterator it = traceLinks.find(p);
-    if(it == traceLinks.end() || it->second.empty()) {
-        font.setColour(vec4(0.902f, 0.420f, 0.439f, 1.0f));
-        font.print(x, y+71.0f, "%s", "Sin enlaces recuperados");
+    // ==========================================
+    // ENCABEZADO
+    // ==========================================
+
+    font.setColour(vec4(0.92f, 0.95f, 0.99f, 1.0f));
+
+    font.print(x, y, "%s",
+        gtrFilesTab
+            ? "ARCHIVOS VINCULADOS"
+            : "COMMITS VINCULADOS");
+
+    // Boton cerrar
+    font.setColour(vec4(0.753f, 0.518f, 0.988f, 1.0f));
+
+    font.print(display.width - 86.0f, y,
+        "%s", "[Cerrar]");
+
+    // ==========================================
+    // NOMBRE DE LA ISSUE
+    // ==========================================
+
+    const std::string::size_type slash =
+        path.find_last_of('/');
+
+    const std::string filename =
+        slash == std::string::npos
+            ? path
+            : path.substr(slash + 1);
+
+    std::string cleanName =
+        gtrDisplayIssueName(filename);
+
+    // Quitar extension solo visualmente
+    if(cleanName.size() >= 6 &&
+       cleanName.compare(
+           cleanName.size()-6, 6, ".issue") == 0) {
+
+        cleanName.erase(cleanName.size()-6);
+    }
+
+    // Simbolo de la issue
+    gtrDrawIssueSymbol(
+        gtrIssueTypeFromPath(path),
+        x + 7.0f,
+        nameY + 7.0f,
+        6.0f,
+        traceIssueColour(path),
+        1.0f,
+        true,
+        0.0f
+    );
+
+    font.setColour(vec4(0.87f, 0.91f, 0.96f, 1.0f));
+
+    font.print(x + 21.0f, nameY,
+        "%s", cleanName.c_str());
+
+    // Fecha de creacion
+    font.setColour(vec4(0.72f, 0.78f, 0.86f, 1.0f));
+
+    font.print(x, dateY,
+        "Fecha de creacion: %s",
+        creationDate.c_str());
+
+    // ==========================================
+    // LINEA DIVISORIA
+    // ==========================================
+
+    glPushAttrib(GL_ENABLE_BIT |
+                 GL_CURRENT_BIT |
+                 GL_LINE_BIT);
+
+    glDisable(GL_TEXTURE_2D);
+
+    glColor4f(0.35f, 0.40f, 0.48f, 0.55f);
+    glLineWidth(1.0f);
+
+    glBegin(GL_LINES);
+
+        glVertex2f(x, dividerY);
+
+        glVertex2f(
+            display.width - 20.0f,
+            dividerY
+        );
+
+    glEnd();
+
+    glPopAttrib();
+
+    // ==========================================
+    // PESTANA DE ARCHIVOS VINCULADOS
+    // ==========================================
+
+    if(gtrFilesTab) {
+
+        const std::string issuePath =
+            gtrNormalizedPath(path);
+
+        std::map<
+            std::string,
+            std::vector<GTRRelatedFile>
+        >::const_iterator it =
+            gtrRelatedFiles.find(issuePath);
+
+        const long long now =
+            !commitqueue.empty()
+                ? (long long)currtime
+                : (long long)lasttime;
+
+        std::map<std::string, int> unique;
+
+        if(it != gtrRelatedFiles.end()) {
+
+            for(size_t k = 0;
+                k < it->second.size(); ++k) {
+
+                const GTRRelatedFile& f =
+                    it->second[k];
+
+                if(f.timestamp <= now)
+                    unique[f.path]++;
+            }
+        }
+
+        const int total = (int)unique.size();
+        const int capacity = 5;
+
+        gtrFilesScroll = std::max(
+            0,
+            std::min(
+                gtrFilesScroll,
+                std::max(0, total-capacity)
+            )
+        );
+
+        font.setColour(vec4(
+            0.90f, 0.93f, 0.96f, 1.0f
+        ));
+
+        font.print(x, countY,
+            "Archivos vinculados: %d", total);
+
+        int idx = 0;
+        int shown = 0;
+
+        for(std::map<std::string,int>::const_iterator
+            f = unique.begin();
+            f != unique.end();
+            ++f, ++idx) {
+
+            if(idx < gtrFilesScroll) continue;
+            if(shown >= capacity) break;
+
+            std::string shortName = f->first;
+
+            if(shortName.size() > 30) {
+                shortName = "..." +
+                    shortName.substr(
+                        shortName.size()-27
+                    );
+            }
+
+            const float rowY =
+                firstY + shown * rowHeight;
+
+            font.setColour(vec4(
+                0.78f, 0.84f, 0.94f, 1.0f
+            ));
+
+            font.print(x, rowY,
+                "%s", shortName.c_str());
+
+            font.setColour(vec4(
+                0.753f, 0.518f, 0.988f, 1.0f
+            ));
+
+            font.print(
+                display.width - 56.0f,
+                rowY,
+                "x%d", f->second
+            );
+
+            ++shown;
+        }
+
+        font.setColour(vec4(
+            0.72f, 0.78f, 0.86f, 1.0f
+        ));
+
+        if(total == 0) {
+
+            font.print(x, firstY + 12.0f,
+                "%s", "Sin archivos vinculados");
+
+            font.print(x, firstY + 32.0f,
+                "%s", "hasta esta fecha");
+        }
+
+        // Paginacion
+        font.print(x, footerY,
+            "%d-%d de %d | F9: commits",
+            total ? gtrFilesScroll + 1 : 0,
+            gtrFilesScroll + shown,
+            total
+        );
+
+        font.print(x, footerY + 18.0f,
+            "%s", "Mayus+RePag/AvPag");
+
         font.setColour(vec4(1.0f));
+
         return;
     }
 
-    const std::vector<TraceLink>& links = it->second;
+    // ==========================================
+    // PESTANA DE COMMITS VINCULADOS
+    // ==========================================
+
+    std::string p = path;
+
+    while(!p.empty() && p[0] == '/')
+        p.erase(0, 1);
+
+    std::map<
+        std::string,
+        std::vector<TraceLink>
+    >::const_iterator it = traceLinks.find(p);
+
+    // Issue sin referencias
+    if(it == traceLinks.end() ||
+       it->second.empty()) {
+
+        font.setColour(vec4(1.0f));
+
+        font.print(x, countY,
+            "%s", "Commits vinculados: 0");
+
+        font.setColour(vec4(
+            0.902f, 0.420f, 0.439f, 1.0f
+        ));
+
+        font.print(x, firstY + 12.0f,
+            "%s", "Sin referencias recuperadas");
+
+        font.setColour(vec4(
+            0.72f, 0.78f, 0.86f, 1.0f
+        ));
+
+        font.print(x, footerY,
+            "%s", "0-0 de 0 | F9: archivos");
+
+        font.setColour(vec4(1.0f));
+
+        return;
+    }
+
+    const std::vector<TraceLink>& links =
+        it->second;
+
     const int pageSize = 5;
     const int total = (int)links.size();
-    const int maxOffset = std::max(0, total-pageSize);
-    commitScroll = std::max(0, std::min(commitScroll, maxOffset));
-    const int shown = std::min(pageSize, total-commitScroll);
-    font.setColour(vec4(1.0f));
-    font.print(x, y+66.0f, "Commits vinculados: %d", total);
 
+    const int maxOffset =
+        std::max(0, total-pageSize);
+
+    commitScroll = std::max(
+        0,
+        std::min(commitScroll, maxOffset)
+    );
+
+    const int shown =
+        std::min(pageSize, total-commitScroll);
+
+    font.setColour(vec4(1.0f));
+
+    font.print(x, countY,
+        "Commits vinculados: %d", total);
+
+    // Listado de commits
     for(int i = 0; i < shown; ++i) {
-        const TraceLink& link = links[commitScroll+i];
-        const float yy = y+103.0f+i*26.0f;
+
+        const TraceLink& link =
+            links[commitScroll+i];
+
+        const float rowY =
+            firstY + i * rowHeight;
+
         vec3 col(0.902f, 0.420f, 0.439f);
-        if(link.tier == "explicit") col=vec3(0.298f, 0.788f, 0.584f);
-        else if(link.tier == "pr") col=vec3(0.412f, 0.651f, 0.961f);
-        else if(link.tier == "lsa" || link.tier == "heuristic")
-            col=vec3(0.914f, 0.675f, 0.329f);
+
+        if(link.tier == "explicit") {
+
+            col = vec3(
+                0.298f, 0.788f, 0.584f
+            );
+
+        } else if(link.tier == "pr") {
+
+            col = vec3(
+                0.412f, 0.651f, 0.961f
+            );
+
+        } else if(link.tier == "lsa" ||
+                  link.tier == "heuristic") {
+
+            col = vec3(
+                0.914f, 0.675f, 0.329f
+            );
+        }
+
+        const std::string tierLabel =
+            gtrTierLabel(link.tier);
 
         font.setColour(vec4(col, 1.0f));
-        // Conservar 'heuristic' cuando los datos no confirman que sea LSA.
-        font.print(x, yy, "%s", link.tier.c_str());
+
+        font.print(x, rowY,
+            "%s", tierLabel.c_str());
+
         font.setColour(vec4(1.0f));
-        font.print(x+90.0f, yy, "%s", link.sha.substr(0,8).c_str());
-        font.setColour(vec4(0.78f,0.83f,0.89f,1.0f));
-        font.print(x+185.0f, yy, "score: %s", link.score.c_str());
+
+        font.print(x + 90.0f, rowY,
+            "%s", link.sha.substr(0,8).c_str());
+
+        font.setColour(vec4(
+            0.78f, 0.83f, 0.89f, 1.0f
+        ));
+
+        font.print(x + 185.0f, rowY,
+            "score: %s", link.score.c_str());
     }
-    font.setColour(vec4(0.74f, 0.79f, 0.85f, 1.0f));
-    font.print(x, y+247.0f, "%d-%d de %d  |  Mayus+RePag/AvPag",
-        commitScroll+1, commitScroll+shown, total);
+
+    // Paginacion
+    font.setColour(vec4(
+        0.74f, 0.79f, 0.85f, 1.0f
+    ));
+
+    font.print(x, footerY,
+        "%d-%d de %d | F9: archivos",
+        commitScroll + 1,
+        commitScroll + shown,
+        total
+    );
+
+    font.print(x, footerY + 18.0f,
+        "%s", "Mayus+RePag/AvPag");
+
+    font.setColour(vec4(1.0f));
 }
 
 
 
+std::string Gource::getIssueCreationDate(
+    const std::string& path) const {
+
+    std::string target = path;
+
+    while(!target.empty() && target[0] == '/')
+        target.erase(0, 1);
+
+    for(size_t i = 0; i < issueLifetimes.size(); ++i) {
+
+        const IssueLifetime& issue = issueLifetimes[i];
+
+        std::string candidate = issue.path;
+
+        while(!candidate.empty() && candidate[0] == '/')
+            candidate.erase(0, 1);
+
+        if(candidate == target && issue.opened > 0) {
+            return gtrFormatYMD((time_t)issue.opened);
+        }
+    }
+
+    return "No disponible";
+}
 
 
 void Gource::drawBackground(float dt) {
@@ -4063,14 +5011,36 @@ void Gource::draw(float t, float dt) {
 
     //slider
     if(canSeek()) {
-        time_t current_time = lasttime > 0 ? lasttime : currtime;
-        float current_percent = timelinePercentForTime(current_time);
-        bool requested_differs = hasRequestedTime && requestedTime != effectiveTime;
-        float requested_percent = timelinePercentForTime(requestedTime);
+        time_t current_time =
+            currtime > 0 ? currtime : lasttime;
 
+        float current_percent =
+            timelinePercentForTime(current_time);
+
+        bool requested_differs =
+            seekReplay &&
+            hasRequestedTime &&
+            requestedTime != effectiveTime;
+
+        float requested_percent =
+            timelinePercentForTime(requestedTime);
+
+        // Vista previa de la fecha durante el arrastre.
+        if(timelineDragging) {
+
+            current_percent = timelineDragPercent;
+
+            current_time = timelineTimeAtPercent(
+                timelineDragPercent
+            );
+
+            requested_differs = false;
+        }
         slider.setCurrent(current_percent, current_time, requested_differs,
                           requested_percent, requestedTime, effectiveTime);
         slider.setReplaying(seekReplay, replayProgress());
+        slider.setDateRange(rangeStart, rangeEnd);
+        slider.setDateInputMode(dateInputMode);
         slider.setDateInput(dateInputActive, dateInput, dateInputError);
 
         std::string issue_info1, issue_info2, issue_info3;
@@ -4083,7 +5053,7 @@ void Gource::draw(float t, float dt) {
             issue_info3 = "Escriba el ID y pulse Enter";
         }
         slider.setIssueInput(issueInputActive, issueInput, issueInputError,
-                             "Issue (lupa) - ID", issue_info1, issue_info2, issue_info3);
+                             "Buscar issue por ID", issue_info1, issue_info2, issue_info3);
         slider.draw(dt);
     }
 

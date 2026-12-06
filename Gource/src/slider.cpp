@@ -33,9 +33,7 @@ static std::string sliderFormatDate(time_t t) {
     return std::string(buf);
 }
 
-static float sliderButtonWidth() {
-    return std::max(20.0f, 26.0f * gGourceSettings.font_scale);
-}
+
 
 // PositionSlider
 
@@ -81,18 +79,37 @@ const Bounds2D& PositionSlider::getBounds() const {
 }
 
 void PositionSlider::resize() {
-    int gap = 35;
 
-    float right = (float)display.width - gap - right_margin;
-    if(right - gap < 260.0f) right = (float)display.width - gap;
-    if(right < gap + 80.0f) right = gap + 80.0f;
+    const int gap = 35;
+
+    float right = (float)display.width
+                  - gap - right_margin;
+
+    if(right - gap < 260.0f)
+        right = (float)display.width - gap;
+
+    if(right < gap + 80.0f)
+        right = gap + 80.0f;
 
     // En ventanas con escalado DPI el borde inferior puede quedar fuera del
-    // area util; mantenemos la barra 165 px por encima del borde.
+    // area util; mantenemos la barra y sus botones por encima del borde.
     const float bottom_margin = 165.0f;
+
     bounds.reset();
-    bounds.update(vec2(gap, display.height - bottom_margin - 35.0f));
-    bounds.update(vec2(right, display.height - bottom_margin));
+
+    bounds.update(
+        vec2(
+            gap,
+            display.height - bottom_margin - 50.0f
+        )
+    );
+
+    bounds.update(
+        vec2(
+            right,
+            display.height - bottom_margin
+        )
+    );
 }
 
 void PositionSlider::setColour(vec3 col) {
@@ -108,17 +125,11 @@ void PositionSlider::setRightMargin(float margin) {
 }
 
 float PositionSlider::timelineLeft() const {
-    float bw = sliderButtonWidth();
-    float left = bounds.min.x + bw + 5.0f;
-    if(left > bounds.max.x - 20.0f) left = bounds.min.x;
-    return left;
+    return bounds.min.x + 8.0f;
 }
 
 float PositionSlider::timelineRight() const {
-    float bw = sliderButtonWidth();
-    float right = bounds.max.x - bw * 2.0f - 8.0f;
-    if(right < bounds.min.x + 20.0f) right = bounds.max.x;
-    return right;
+    return bounds.max.x - 8.0f;
 }
 
 float PositionSlider::timelineWidth() const {
@@ -135,10 +146,91 @@ float PositionSlider::xToPercent(float x) const {
     return std::max(0.0f, std::min(1.0f, p));
 }
 
+PositionSlider::RangeLayout PositionSlider::rangeLayout() const {
+
+    const float gap = 6.0f;
+    const float available = timelineWidth();
+
+    RangeLayout layout;
+
+    layout.h = 22.0f;
+    layout.y = bounds.min.y - 25.0f;
+
+    // Los tres botones caben si cada uno conserva un ancho minimo util.
+    layout.showReset = available >= 3.0f * 60.0f + 2.0f * gap;
+
+    const int count = layout.showReset ? 3 : 2;
+
+    layout.w = std::min(
+        155.0f,
+        (available - gap * (float)(count - 1)) /
+            (float)count
+    );
+
+    layout.w = std::max(40.0f, layout.w);
+
+    layout.xs = timelineLeft();
+    layout.xe = timelineRight() - layout.w;
+    layout.xr =
+        (timelineLeft() + timelineRight() - layout.w) * 0.5f;
+
+    return layout;
+}
+
 void PositionSlider::setTimeline(time_t start, time_t end) {
     timeline_start = start;
     timeline_end = end;
     buildTicks();
+}
+
+void PositionSlider::setDateRange(
+    time_t start,
+    time_t end
+) {
+    range_start = start;
+    range_end = end;
+}
+
+
+void PositionSlider::setIssueActivity(
+    const std::vector<time_t>& dates
+) {
+    const int bins = 120;
+
+    issue_activity.assign(bins, 0);
+    max_issue_activity = 0;
+
+    if(timeline_end <= timeline_start)
+        return;
+
+    const double span =
+        (double)(timeline_end - timeline_start);
+
+    for(size_t i = 0; i < dates.size(); ++i) {
+
+        time_t date = dates[i];
+
+        if(date < timeline_start ||
+           date > timeline_end)
+            continue;
+
+        double p =
+            (double)(date - timeline_start) / span;
+
+        int index = (int)(p * bins);
+
+        index = std::max(
+            0,
+            std::min(bins - 1, index)
+        );
+
+        issue_activity[index]++;
+
+        max_issue_activity = std::max(
+            max_issue_activity,
+            issue_activity[index]
+        );
+    }
 }
 
 void PositionSlider::buildTicks() {
@@ -280,15 +372,29 @@ bool PositionSlider::click(vec2 pos, float* percent_ptr) {
     return false;
 }
 
-PositionSlider::Button PositionSlider::hitButton(vec2 pos) const {
-    if(!bounds.contains(pos)) return BUTTON_NONE;
+PositionSlider::Button
+PositionSlider::hitButton(vec2 pos) const {
 
-    float bw = sliderButtonWidth();
+    if(range_start <= 0 || range_end <= 0)
+        return BUTTON_NONE;
 
-    if(pos.x <= bounds.min.x + bw + 2.0f) return BUTTON_PREV;
-    if(pos.x >= bounds.max.x - bw - 2.0f) return BUTTON_NEXT;
-    if(pos.x >= bounds.max.x - bw * 2.0f - 4.0f &&
-       pos.x <  bounds.max.x - bw - 2.0f) return BUTTON_ISSUE;
+    const RangeLayout layout = rangeLayout();
+
+    if(pos.y >= layout.y && pos.y <= layout.y + layout.h) {
+
+        if(pos.x >= layout.xs &&
+           pos.x <= layout.xs + layout.w)
+            return BUTTON_START;
+
+        if(pos.x >= layout.xe &&
+           pos.x <= layout.xe + layout.w)
+            return BUTTON_END;
+
+        if(layout.showReset &&
+           pos.x >= layout.xr &&
+           pos.x <= layout.xr + layout.w)
+            return BUTTON_RESET;
+    }
 
     return BUTTON_NONE;
 }
@@ -307,249 +413,279 @@ void PositionSlider::logic(float dt) {
     }
 }
 
-void PositionSlider::drawTimeline() {
-    const float left = timelineLeft();
-    const float right = timelineRight();
-    const float width = timelineWidth();
-    const float mid_y = (bounds.min.y + bounds.max.y) * 0.5f;
+void PositionSlider::drawRangeControls() {
 
-    const float button_w = sliderButtonWidth();
-    const float label_top = bounds.min.y + 1.0f;
-    const float tick_top = bounds.min.y + 19.0f;
-    const float tick_bottom = bounds.max.y - 3.0f;
+    if(range_start <= 0 || range_end <= 0)
+        return;
 
-    const vec4 bg(0.045f, 0.055f, 0.075f, 0.94f);
-    const vec4 border(0.40f, 0.51f, 0.66f, 0.95f);
-    const vec4 dim(0.30f, 0.38f, 0.50f, 0.75f);
-    const vec4 bright(0.78f, 0.85f, 0.95f, 0.95f);
-    const vec4 requested_col(0.96f, 0.76f, 0.35f, 1.0f);
-    const vec4 effective_col(0.35f, 0.85f, 0.95f, 1.0f);
+    char startText[32];
+    char endText[32];
 
-    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT | GL_TEXTURE_BIT);
+    strftime(startText, sizeof(startText),
+             "%Y-%m-%d", localtime(&range_start));
+
+    strftime(endText, sizeof(endText),
+             "%Y-%m-%d", localtime(&range_end));
+
+    const RangeLayout layout = rangeLayout();
+
+    const float w = layout.w;
+    const float h = layout.h;
+    const float y = layout.y;
+    const float xs = layout.xs;
+    const float xe = layout.xe;
+    const float xr = layout.xr;
+    const bool showReset = layout.showReset;
+
+    // Etiquetas cortas cuando los botones son estrechos.
+    const bool compact = w < 150.0f;
+
+    std::string startLabel =
+        std::string(compact ? "Ini: " : "Inicio: ") + startText;
+
+    std::string endLabel =
+        std::string("Fin: ") + endText;
+
+    glPushAttrib(
+        GL_ENABLE_BIT |
+        GL_CURRENT_BIT |
+        GL_COLOR_BUFFER_BIT |
+        GL_LINE_BIT |
+        GL_TEXTURE_BIT
+    );
+
     glDisable(GL_TEXTURE_2D);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
 
-    // Sombra de la barra.
-    glColor4f(0.0f, 0.0f, 0.0f, 0.45f);
-    glBegin(GL_QUADS);
-        glVertex2f(bounds.min.x + 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x + 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x + 2.0f, bounds.max.y + 2.0f);
-        glVertex2f(bounds.min.x + 2.0f, bounds.max.y + 2.0f);
-    glEnd();
+    glBlendFunc(GL_SRC_ALPHA,
+                GL_ONE_MINUS_SRC_ALPHA);
 
-    // Fondo.
-    glColor4f(bg.x, bg.y, bg.z, bg.w);
-    glBegin(GL_QUADS);
-        glVertex2f(bounds.min.x, bounds.min.y);
-        glVertex2f(bounds.max.x, bounds.min.y);
-        glVertex2f(bounds.max.x, bounds.max.y);
-        glVertex2f(bounds.min.x, bounds.max.y);
-    glEnd();
+    float positions[3] = {xs, xe, xr};
 
-    // Progreso (reconstruccion o posicion actual).
-    float progress_x = replaying ? left + width * replay_progress : percentToX(current_percent);
-    glColor4f(0.22f, 0.48f, 0.78f, 0.18f);
-    glBegin(GL_QUADS);
-        glVertex2f(left, bounds.min.y + 1.0f);
-        glVertex2f(progress_x, bounds.min.y + 1.0f);
-        glVertex2f(progress_x, bounds.max.y - 1.0f);
-        glVertex2f(left, bounds.max.y - 1.0f);
-    glEnd();
+    for(int i = 0; i < (showReset ? 3 : 2); ++i) {
 
-    // Linea central.
-    glColor4f(dim.x, dim.y, dim.z, 0.75f);
-    glLineWidth(1.0f);
-    glBegin(GL_LINES);
-        glVertex2f(left, mid_y);
-        glVertex2f(right, mid_y);
-    glEnd();
+        float x = positions[i];
 
-    // Marcas de anio/mes.
-    const float month_spacing = month_count > 0 ? width / (float)month_count : 0.0f;
-    const bool draw_months = month_count > 0 && month_spacing >= 4.0f;
+        glColor4f(0.10f, 0.12f, 0.14f, 0.95f);
 
-    for(size_t i=0; i<ticks.size(); ++i) {
-        const TimelineTick& tick = ticks[i];
-        if(!tick.major && !draw_months) continue;
-
-        float x = percentToX(tick.percent);
-        if(tick.major) {
-            glColor4f(bright.x, bright.y, bright.z, bright.w);
-            glLineWidth(1.5f);
-            glBegin(GL_LINES);
-                glVertex2f(x, tick_top);
-                glVertex2f(x, tick_bottom);
-            glEnd();
-        } else {
-            glColor4f(dim.x, dim.y, dim.z, 0.60f);
-            glLineWidth(1.0f);
-            glBegin(GL_LINES);
-                glVertex2f(x, bounds.min.y + 24.0f);
-                glVertex2f(x, tick_bottom);
-            glEnd();
-        }
-    }
-
-    // Borde.
-    glColor4f(border.x, border.y, border.z, border.w);
-    glLineWidth(1.2f);
-    glBegin(GL_LINE_LOOP);
-        glVertex2f(bounds.min.x, bounds.min.y);
-        glVertex2f(bounds.max.x, bounds.min.y);
-        glVertex2f(bounds.max.x, bounds.max.y);
-        glVertex2f(bounds.min.x, bounds.max.y);
-    glEnd();
-
-    // Marcador de la fecha efectiva (ultimo evento <= solicitada).
-    if(requested_differs && effective_time > 0) {
-        float x = percentToX(effective_percent);
-        glColor4f(effective_col.x, effective_col.y, effective_col.z, 0.95f);
-        glLineWidth(2.0f);
-        for(float y = bounds.min.y + 3.0f; y < bounds.max.y - 2.0f; y += 7.0f) {
-            float y2 = std::min(y + 4.0f, bounds.max.y - 2.0f);
-            glBegin(GL_LINES);
-                glVertex2f(x, y);
-                glVertex2f(x, y2);
-            glEnd();
-        }
         glBegin(GL_QUADS);
-            glVertex2f(x - 3.0f, bounds.max.y - 5.0f);
-            glVertex2f(x + 3.0f, bounds.max.y - 5.0f);
-            glVertex2f(x + 3.0f, bounds.max.y - 1.0f);
-            glVertex2f(x - 3.0f, bounds.max.y - 1.0f);
+            glVertex2f(x, y);
+            glVertex2f(x+w, y);
+            glVertex2f(x+w, y+h);
+            glVertex2f(x, y+h);
         glEnd();
-    }
 
-    // Marcador de la fecha solicitada.
-    if(requested_differs && requested_time > 0) {
-        float x = percentToX(requested_percent);
-        glColor4f(requested_col.x, requested_col.y, requested_col.z, 0.95f);
-        glLineWidth(1.8f);
-        for(float y = bounds.min.y + 3.0f; y < bounds.max.y - 2.0f; y += 7.0f) {
-            float y2 = std::min(y + 4.0f, bounds.max.y - 2.0f);
-            glBegin(GL_LINES);
-                glVertex2f(x, y);
-                glVertex2f(x, y2);
-            glEnd();
-        }
-        glBegin(GL_TRIANGLES);
-            glVertex2f(x - 4.0f, bounds.min.y + 1.0f);
-            glVertex2f(x + 4.0f, bounds.min.y + 1.0f);
-            glVertex2f(x, bounds.min.y + 8.0f);
-        glEnd();
-    }
+        glColor4f(0.32f, 0.38f, 0.42f, 1.0f);
 
-    // Marcador de posicion actual.
-    float current_x = percentToX(current_percent);
-    glColor4f(slidercol.x, slidercol.y, slidercol.z, 1.0f);
-    glLineWidth(2.2f);
-    glBegin(GL_LINES);
-        glVertex2f(current_x, bounds.min.y + 1.0f);
-        glVertex2f(current_x, bounds.max.y - 1.0f);
-    glEnd();
-
-    glBegin(GL_QUADS);
-        glVertex2f(current_x - 5.0f, bounds.min.y + 1.0f);
-        glVertex2f(current_x + 5.0f, bounds.min.y + 1.0f);
-        glVertex2f(current_x + 5.0f, bounds.min.y + 6.0f);
-        glVertex2f(current_x - 5.0f, bounds.min.y + 6.0f);
-    glEnd();
-
-    // Botones de mes anterior / siguiente.
-    glColor4f(0.07f, 0.09f, 0.13f, 0.98f);
-    glBegin(GL_QUADS);
-        glVertex2f(bounds.min.x + 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.min.x + 2.0f + button_w, bounds.min.y + 2.0f);
-        glVertex2f(bounds.min.x + 2.0f + button_w, bounds.max.y - 2.0f);
-        glVertex2f(bounds.min.x + 2.0f, bounds.max.y - 2.0f);
-        glVertex2f(bounds.max.x - 2.0f - button_w, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 2.0f, bounds.max.y - 2.0f);
-        glVertex2f(bounds.max.x - 2.0f - button_w, bounds.max.y - 2.0f);
-        // GTR-ISSUE-SEARCH-2026-v1: boton de lupita para buscar por ID.
-        glVertex2f(bounds.max.x - 4.0f - button_w * 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 4.0f - button_w, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 4.0f - button_w, bounds.max.y - 2.0f);
-        glVertex2f(bounds.max.x - 4.0f - button_w * 2.0f, bounds.max.y - 2.0f);
-    glEnd();
-
-    glColor4f(border.x, border.y, border.z, 0.90f);
-    glLineWidth(1.0f);
-    glBegin(GL_LINE_LOOP);
-        glVertex2f(bounds.min.x + 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.min.x + 2.0f + button_w, bounds.min.y + 2.0f);
-        glVertex2f(bounds.min.x + 2.0f + button_w, bounds.max.y - 2.0f);
-        glVertex2f(bounds.min.x + 2.0f, bounds.max.y - 2.0f);
-    glEnd();
-    glBegin(GL_LINE_LOOP);
-        glVertex2f(bounds.max.x - 2.0f - button_w, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 2.0f, bounds.max.y - 2.0f);
-        glVertex2f(bounds.max.x - 2.0f - button_w, bounds.max.y - 2.0f);
-    glEnd();
-    glBegin(GL_LINE_LOOP);
-        glVertex2f(bounds.max.x - 4.0f - button_w * 2.0f, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 4.0f - button_w, bounds.min.y + 2.0f);
-        glVertex2f(bounds.max.x - 4.0f - button_w, bounds.max.y - 2.0f);
-        glVertex2f(bounds.max.x - 4.0f - button_w * 2.0f, bounds.max.y - 2.0f);
-    glEnd();
-
-    // Icono de lupita.
-    {
-        const float cx = bounds.max.x - 4.0f - button_w * 1.5f;
-        const float cy = (bounds.min.y + bounds.max.y) * 0.5f - 2.0f;
-        const float r  = std::max(3.0f, button_w * 0.18f);
-        glColor4f(0.82f, 0.88f, 0.96f, 1.0f);
-        glLineWidth(1.6f);
         glBegin(GL_LINE_LOOP);
-        for(int i=0; i<18; ++i) {
-            const float a = 6.2831853f * (float)i / 18.0f;
-            glVertex2f(cx + r * std::cos(a), cy + r * std::sin(a));
-        }
+            glVertex2f(x, y);
+            glVertex2f(x+w, y);
+            glVertex2f(x+w, y+h);
+            glVertex2f(x, y+h);
         glEnd();
-        glBegin(GL_LINES);
-            glVertex2f(cx + r * 0.72f, cy + r * 0.72f);
-            glVertex2f(cx + r * 1.75f, cy + r * 1.75f);
-        glEnd();
+    }
+
+    glEnable(GL_TEXTURE_2D);
+
+    font.setColour(
+        vec4(0.85f, 0.89f, 0.92f, 1.0f)
+    );
+
+    font.draw(xs + 8.0f, y + 4.0f, startLabel);
+    font.draw(xe + 8.0f, y + 4.0f, endLabel);
+    if(showReset) {
+
+        const std::string resetLabel =
+            compact ? "Todo" : "Todo el historial";
+
+        const float textWidth = font.getWidth(resetLabel);
+
+        font.draw(
+            xr + (w - textWidth) * 0.5f,
+            y + 4.0f,
+            resetLabel
+        );
     }
 
     glPopAttrib();
+}
 
-    // Etiquetas de anio.
+void PositionSlider::drawTimeline() {
+
+    const float left = timelineLeft();
+    const float right = timelineRight();
+
+    const float y = bounds.max.y - 5.0f;
+
+    const float p = requested_differs
+        ? requested_percent
+        : current_percent;
+
+    const float current_x = percentToX(p);
+
+    glPushAttrib(
+        GL_ENABLE_BIT |
+        GL_CURRENT_BIT |
+        GL_COLOR_BUFFER_BIT |
+        GL_LINE_BIT |
+        GL_TEXTURE_BIT
+    );
+
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+
+    glBlendFunc(
+        GL_SRC_ALPHA,
+        GL_ONE_MINUS_SRC_ALPHA
+    );
+
+    // Histograma de actividad real de issues.
+    if(!issue_activity.empty() &&
+    max_issue_activity > 0) {
+
+        const float width = timelineWidth();
+
+        const float bin_width =
+            width / (float)issue_activity.size();
+
+        const float max_height = 32.0f;
+        const float base_y = y - 8.0f;
+
+        for(size_t i = 0;
+            i < issue_activity.size();
+            ++i) {
+
+            if(issue_activity[i] == 0)
+                continue;
+
+            float ratio =
+                (float)issue_activity[i] /
+                (float)max_issue_activity;
+
+            float height = std::max(
+                2.0f,
+                ratio * max_height
+            );
+
+            float x1 = left + i * bin_width;
+
+            float x2 = x1 + std::max(
+                0.5f,
+                bin_width - 2.0f
+            );
+
+            float bin_percent =
+                ((float)i + 0.5f) /
+                (float)issue_activity.size();
+
+            if(bin_percent <= p) {
+                // Actividad transcurrida.
+                glColor4f(
+                    0.33f, 0.73f, 0.60f, 0.90f
+                );
+            } else {
+                // Actividad futura.
+                glColor4f(
+                    0.32f, 0.35f, 0.38f, 0.90f
+                );
+            }
+
+            glBegin(GL_QUADS);
+
+                glVertex2f(x1, base_y - height);
+                glVertex2f(x2, base_y - height);
+                glVertex2f(x2, base_y);
+                glVertex2f(x1, base_y);
+
+            glEnd();
+        }
+    }
+    // Barra base gris.
+    glColor4f(0.32f, 0.35f, 0.38f, 1.0f);
+
+    glBegin(GL_QUADS);
+        glVertex2f(left, y - 2.0f);
+        glVertex2f(right, y - 2.0f);
+        glVertex2f(right, y + 2.0f);
+        glVertex2f(left, y + 2.0f);
+    glEnd();
+
+    // Progreso verde.
+    glColor4f(0.33f, 0.73f, 0.60f, 1.0f);
+
+    glBegin(GL_QUADS);
+        glVertex2f(left, y - 2.0f);
+        glVertex2f(current_x, y - 2.0f);
+        glVertex2f(current_x, y + 2.0f);
+        glVertex2f(left, y + 2.0f);
+    glEnd();
+
+    // Indicador circular blanco.
+    glColor4f(0.95f, 0.96f, 0.98f, 1.0f);
+
+    const float radius = 5.0f;
+
+    glBegin(GL_TRIANGLE_FAN);
+
+        glVertex2f(current_x, y);
+
+        for(int i = 0; i <= 32; ++i) {
+
+            float angle =
+                6.2831853f * (float)i / 32.0f;
+
+            glVertex2f(
+                current_x + cosf(angle) * radius,
+                y + sinf(angle) * radius
+            );
+        }
+
+    glEnd();
+
+    glPopAttrib();
+
+    // Etiquetas de los años.
     glEnable(GL_TEXTURE_2D);
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    font.setColour(vec4(0.78f, 0.85f, 0.95f, 1.0f));
+
+    font.setColour(
+        vec4(0.65f, 0.69f, 0.74f, 1.0f)
+    );
 
     float last_label_x = -10000.0f;
-    for(size_t i=0; i<ticks.size(); ++i) {
+
+    for(size_t i = 0; i < ticks.size(); ++i) {
+
         const TimelineTick& tick = ticks[i];
+
         if(!tick.major) continue;
 
         char label[16];
-        snprintf(label, sizeof(label), "%d", tick.year);
-        float lw = font.getWidth(label);
+
+        snprintf(
+            label,
+            sizeof(label),
+            "%d",
+            tick.year
+        );
+
+        float w = font.getWidth(label);
+
         float x = percentToX(tick.percent);
-        float lx = std::max(left + 1.0f, std::min(right - lw - 1.0f, x - lw * 0.5f));
 
-        if(lx - last_label_x < lw + 8.0f) continue;
+        float lx = std::max(
+            left,
+            std::min(right - w, x - w * 0.5f)
+        );
 
-        font.draw(lx, label_top, label);
+        if(lx - last_label_x < w + 20.0f)
+            continue;
+
+        font.draw(lx, y + 9.0f, label);
+
         last_label_x = lx;
     }
-
-    // Texto de los botones.
-    font.setColour(vec4(0.82f, 0.88f, 0.96f, 1.0f));
-    std::string prev = "<<";
-    std::string next = ">>";
-    float prev_w = font.getWidth(prev);
-    float next_w = font.getWidth(next);
-    font.draw(bounds.min.x + 2.0f + (button_w - prev_w) * 0.5f,
-              bounds.min.y + 8.0f, prev);
-    font.draw(bounds.max.x - 2.0f - button_w + (button_w - next_w) * 0.5f,
-              bounds.min.y + 8.0f, next);
 
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
@@ -558,13 +694,32 @@ void PositionSlider::drawDateInputBox() {
     if(!date_input_active) return;
 
     const float left = timelineLeft();
+    const float right = timelineRight();
+
     const float width = std::min(330.0f, timelineWidth());
     const float height = 72.0f;
 
     float x = left;
-    if(x + width > bounds.max.x - 2.0f) x = std::max(bounds.min.x + 2.0f, bounds.max.x - width - 2.0f);
+
+    // Posicion segun el tipo de fecha.
+    if(date_input_mode == 1) {
+        // Fecha de inicio: lado izquierdo.
+        x = left;
+
+    } else if(date_input_mode == 2) {
+        // Fecha de fin: lado derecho.
+        x = right - width;
+
+    } else {
+        // Fecha exacta (F6): centrado.
+        x = left + (right - left - width) * 0.5f;
+    }
+
+    // Mantener el cuadro dentro de la linea de tiempo.
+    x = std::max(left, std::min(x, right - width));
 
     float y = bounds.min.y - height - 38.0f;
+
     if(y < 10.0f) y = 10.0f;
 
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT | GL_TEXTURE_BIT);
@@ -620,7 +775,15 @@ void PositionSlider::drawDateInputBox() {
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
     font.setColour(vec4(0.78f, 0.85f, 0.95f, 1.0f));
-    font.draw(x + 10.0f, y + 3.0f, "Fecha exacta (F6)");
+    std::string title = "Fecha exacta (F6)";
+
+    if(date_input_mode == 1)
+        title = "Fecha de inicio";
+
+    if(date_input_mode == 2)
+        title = "Fecha de fin";
+
+    font.draw(x + 10.0f, y + 3.0f, title);
 
     std::string input = date_input_text;
     if(input.empty()) {
@@ -645,15 +808,17 @@ void PositionSlider::drawDateInputBox() {
 void PositionSlider::drawIssueInputBox() {
     if(!issue_input_active) return;
 
-    const float left = timelineLeft();
-    const float width = std::min(390.0f, timelineWidth());
-    const float height = 118.0f;
+    // Ubicar el buscador dentro del panel derecho.
+    const float panelWidth =
+        (float)std::min(390, display.width / 3);
 
-    float x = left;
-    if(x + width > bounds.max.x - 2.0f) x = std::max(bounds.min.x + 2.0f, bounds.max.x - width - 2.0f);
+    const float width = panelWidth - 40.0f;
+    const float height = 75.0f;
 
-    float y = bounds.min.y - height - 38.0f;
-    if(y < 10.0f) y = 10.0f;
+    const float x =
+        display.width - panelWidth + 20.0f;
+
+    const float y = 15.0f;
 
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT | GL_TEXTURE_BIT);
     glDisable(GL_TEXTURE_2D);
@@ -720,70 +885,71 @@ void PositionSlider::drawIssueInputBox() {
     font.draw(x + 12.0f, y + 27.0f, input + "_");
 
     if(!issue_input_error.empty()) {
-        font.setColour(vec4(0.98f, 0.52f, 0.50f, 1.0f));
-        font.draw(x + 10.0f, y + 49.0f, issue_input_error);
-        font.setColour(vec4(0.58f, 0.65f, 0.75f, 1.0f));
-        font.draw(x + 10.0f, y + 69.0f, issue_input_info3);
+
+        font.setColour(
+            vec4(0.98f, 0.52f, 0.50f, 1.0f)
+        );
+
+        font.draw(
+            x + 10.0f,
+            y + 49.0f,
+            issue_input_error
+        );
+
     } else {
-        font.setColour(vec4(0.86f, 0.92f, 0.99f, 1.0f));
-        font.draw(x + 10.0f, y + 49.0f, issue_input_info1);
-        font.setColour(vec4(0.96f, 0.76f, 0.35f, 1.0f));
-        font.draw(x + 10.0f, y + 69.0f, issue_input_info2);
-        font.setColour(vec4(0.58f, 0.65f, 0.75f, 1.0f));
-        font.draw(x + 10.0f, y + 89.0f, issue_input_info3);
+
+        font.setColour(
+            vec4(0.58f, 0.65f, 0.75f, 1.0f)
+        );
+
+        font.draw(
+            x + 10.0f,
+            y + 49.0f,
+            "Enter: buscar | Esc: cancelar"
+        );
     }
 
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void PositionSlider::draw(float dt) {
+
     (void)dt;
 
     drawTimeline();
+    drawRangeControls();
     drawDateInputBox();
     drawIssueInputBox();
 
-    glEnable(GL_TEXTURE_2D);
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    // Mostrar informacion solo durante
+    // la reconstruccion del grafo.
+    if(replaying) {
 
-    // Etiqueta superior: hover, estado solicitado/efectivo o fecha actual.
-    if(caption.size() && mouseover >= 0.0) {
-        int height_offset = 25 * gGourceSettings.font_scale;
-        float x = std::min((double)bounds.max.x - capwidth - 1.0,
-                           std::max((double)bounds.min.x + 1.0,
-                                    mouseover - (capwidth/2.0)));
-        font.setColour(vec4(1.0f, 1.0f, 1.0f, 1.0f));
-        font.draw(x, bounds.min.y - height_offset, caption);
+        char buf[64];
 
-    } else if(requested_differs) {
-        std::string sol = "Sol " + sliderFormatDate(requested_time);
-        std::string efe = "Efe " + sliderFormatDate(effective_time);
-        float sol_w = font.getWidth(sol);
-        float efe_w = font.getWidth(efe);
-        float gap = 14.0f;
-        float total = sol_w + gap + efe_w;
-        float x = bounds.min.x + std::max(2.0f, (bounds.width() - total) * 0.5f);
-        if(x + total > bounds.max.x - 2.0f) x = std::max(bounds.min.x + 2.0f, bounds.max.x - total - 2.0f);
+        snprintf(
+            buf,
+            sizeof(buf),
+            "Reconstruyendo %d%%",
+            (int)(replay_progress * 100.0f)
+        );
 
-        font.setColour(vec4(0.96f, 0.76f, 0.35f, 1.0f));
-        font.draw(x, bounds.min.y - 25.0f, sol);
-        font.setColour(vec4(0.35f, 0.85f, 0.95f, 1.0f));
-        font.draw(x + sol_w + gap, bounds.min.y - 25.0f, efe);
+        glEnable(GL_TEXTURE_2D);
 
-    } else {
-        std::string info;
-        if(replaying) {
-            char buf[64];
-            snprintf(buf, sizeof(buf), "Reconstruyendo %d%%  ", (int)(replay_progress * 100.0f));
-            info = std::string(buf);
-        }
-        info += sliderFormatDate(current_time);
-        font.setColour(replaying ? vec4(0.96f, 0.76f, 0.35f, 1.0f)
-                                 : vec4(0.88f, 0.92f, 0.98f, 1.0f));
-        float w = font.getWidth(info);
-        float x = bounds.min.x + std::max(2.0f, (bounds.width() - w) * 0.5f);
-        if(x + w > bounds.max.x - 2.0f) x = std::max(bounds.min.x + 2.0f, bounds.max.x - w - 2.0f);
-        font.draw(x, bounds.min.y - 25.0f, info);
+        font.setColour(
+            vec4(0.88f, 0.92f, 0.98f, 1.0f)
+        );
+
+        float w = font.getWidth(buf);
+
+        float x = bounds.min.x +
+            (bounds.width() - w) * 0.5f;
+
+        font.draw(
+            x,
+            bounds.min.y - 20.0f,
+            buf
+        );
     }
 
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);

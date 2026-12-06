@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 
 from common import clean, iso_to_ts, ts_to_month
 
-COLORS = {"BUG": "E74C3C", "FEAT": "3498DB", "ISSUE": "95A5A6"}
+# FEATURE es el nombre normalizado; FEAT se conserva para datos antiguos.
+COLORS = {"BUG": "E74C3C", "FEATURE": "3498DB", "FEAT": "3498DB", "ISSUE": "95A5A6"}
 ACTION = {"A": "A", "M": "M", "D": "D", "T": "M"}
 
 # Colores por método de enlace. Los primeros son para Gource estándar; los
@@ -17,7 +18,7 @@ PALETTE_COLORS = {"explicit": "4CC995", "pr": "69A6F5", "heuristic": "E9AC54",
                   "lsa": "E9AC54", "none": "E66B70"}
 FILE_COLOR = "ABB4C5"
 TIER_RANK = {"explicit": 0, "pr": 1, "heuristic": 2, "lsa": 2}
-ISSUE_FILE = re.compile(r"(?:BUG|FEAT|ISSUE)_(\d+)\.issue$")
+ISSUE_FILE = re.compile(r"(?:BUG|FEATURE|FEAT|ISSUE)_(\d+)\.issue$")
 
 
 
@@ -26,7 +27,7 @@ def kind_of(issue, cfg):
     if any(k in labels for k in cfg["bug_labels"]):
         return "BUG"
     if any(k in labels for k in cfg["feature_labels"]):
-        return "FEAT"
+        return "FEATURE"
     return "ISSUE"
 
 
