@@ -244,25 +244,5 @@ contiene los conteos y el inventario agrupado por issue. Este reporte se calcula
 desde `issues.json` y `commits.json` y no depende de los niveles seleccionados
 para `links.csv`.
 
-## Advertencias metodológicas
-
-- LSA no garantiza mejoras: contrasta Hit@K, MRR, Recall@K y coste frente a
-  TF-IDF.
-- El `tau` de TF-IDF no es transferible automáticamente a LSA o al híbrido.
-  Calibra `alpha`, `k` y `tau` en repositorios o periodos separados de la prueba
-  final.
-- `tokens()` elimina referencias `#123` y palabras de cierre comunes, pero puede
-  quedar otra información identificativa en mensajes y rutas. Revisa posible
-  fuga de etiquetas.
-- El holdout solo cubre issues con algún enlace de referencia; no es una verdad
-  exhaustiva y un enlace no etiquetado puede ser correcto. Los conjuntos
-  `explicito`, `referencias` y `pr` son estándares "plateados": amplían la
-  cobertura, pero incluyen referencias que no necesariamente cierran el issue.
-  Reporta siempre el conjunto usado (`holdout_reference`).
-- La SVD se ajusta a los commits del corpus completo. Para predicción histórica
-  estricta, ajusta el modelo solo con datos disponibles hasta el instante
-  evaluado.
-- La métrica `precision` del holdout se promedia sobre issues con propuesta,
-  mientras que `recall` se promedia sobre todos los issues evaluables.
-- En `repos.toml`, `since` para issues limita por fecha de creación y Git usa
-  fecha de commit. No son necesariamente la misma ventana de eventos.
+## Evidencias de evaluación:
+[Drive Evidencias](https://drive.google.com/drive/folders/1XoocC4IHrzbahGGqwL1TDhBJs7pth1IB?usp=drive_link)
